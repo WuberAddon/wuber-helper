@@ -88,7 +88,7 @@ test("item 5: normalizeAddressKey groups IPv6 /64, handles IPv4-mapped, and enfo
 
 test("item 5: daily write-budget guard refuses /v1/send at limit while /v1/takeoff, /v1/forget, /v1/strike keep working", async () => {
   const store = createFakeStore();
-  const handler = createHandler({ store, env: ENV, now: () => 1765091400, maxDailyWrites: 2 });
+  const handler = createHandler({ store, env: ENV, now: () => 1765091400, maxDailyWrites: 6 });
 
   const r1 = await handler(
     post("/v1/send", {
@@ -161,7 +161,7 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
   // Taking off an unlisted name does not pollute removed
   assert.equal(await store.isRemoved("EU-PvE", "ghost nobody"), null);
 
-  // List Mia, take off once -> relist once -> take off second time -> site_final (cannot relist, only strike undo clears)
+  // List Mia, take off once -> relist once by owner -> second takeoff returns to 'site' (NOT site_final) and owner can relist again
   await handler(
     post("/v1/send", {
       v: 1,
@@ -187,13 +187,35 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
   assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_relisted");
 
-  // Second takeoff upgrades to site_final
+  // Second takeoff when owner re-listed goes back to 'site' (not 'site_final')
   await handler(
     post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::3" }),
   );
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
+
+  // Real owner can relist again after second takeoff
+  const relistOwnerAgain = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+    }, { "cf-connecting-ip": "198.51.100.10" }),
+  );
+  assert.deepEqual(await relistOwnerAgain.json(), { ok: true });
+  assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_relisted");
+
+  // Takeoff when a DIFFERENT install holds/re-listed the name upgrades to site_final
+  await store.removeBothFactions({
+    realm: "EU-PvE",
+    key: "mia farwalker",
+    why: "site",
+    at: 1765091401,
+    byInstall: "other-install-hash",
+  });
   assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_final");
 
-  // Owner cannot relist after site_final
+  // On site_final, send does NOT relist AND reports the name in taken_off so the owner's Helper shows it off
   const relist2 = await handler(
     post("/v1/send", {
       v: 1,
@@ -201,7 +223,10 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
       chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
     }, { "cf-connecting-ip": "198.51.100.10" }),
   );
-  assert.deepEqual(await relist2.json(), { ok: true });
+  assert.deepEqual(await relist2.json(), {
+    ok: true,
+    taken_off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+  });
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
   // Strike undo clears site_final
@@ -221,4 +246,143 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
     post("/v1/takeoff", { name: "Ghost Nobody", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::99" }),
   );
   assert.equal(r21.status, 429);
+});
+
+test("fix round: daily row budget counts written rows, daily new-name budget caps new names, and off removals always work", async () => {
+  const store = createFakeStore();
+  // maxDailyWrites = 5 rows: 1 send with 3 chars writes >= 6 rows (3 names + 1 dirty list + 2 installs), so next send hits daily_budget
+  const handler = createHandler({
+    store,
+    env: ENV,
+    now: () => 1765091400,
+    maxDailyWrites: 5,
+    maxDailyNewNames: 2,
+  });
+
+  // Send 2 new names (hits maxDailyNewNames=2, and writes 2 names + 1 dirty + 3 installs = 6 rows >= maxDailyWrites=5)
+  const r1 = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [
+        { name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" },
+        { name: "Dan Oakhollow", realm: "EU-PvE", faction: "H", role: "r" },
+      ],
+    }, { "cf-connecting-ip": "198.51.100.10" }),
+  );
+  assert.equal(r1.status, 200);
+
+  // Over row budget: sending new char returns 429 daily_budget, but off entry is STILL processed
+  const r2 = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      off: [{ name: "Dan Oakhollow", realm: "EU-PvE", faction: "H" }],
+      chars: [{ name: "New Char", realm: "EU-PvE", faction: "H", role: "r" }],
+    }, { "cf-connecting-ip": "198.51.100.10" }),
+  );
+  assert.equal(r2.status, 429);
+  assert.equal(store.getName("EU-PvE", "H", "dan oakhollow"), null);
+  assert.equal(store.getName("EU-PvE", "H", "new char"), null);
+
+  // Pure off request over budget succeeds with 200
+  const rOffOnly = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+      chars: [],
+    }, { "cf-connecting-ip": "198.51.100.10" }),
+  );
+  assert.equal(rOffOnly.status, 200);
+  assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
+
+  // Separate store testing maxDailyNewNames independent of row budget
+  const store2 = createFakeStore();
+  const h2 = createHandler({
+    store: store2,
+    env: ENV,
+    now: () => 1765091400,
+    maxDailyWrites: 50000,
+    maxDailyNewNames: 2,
+  });
+  await h2(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [
+        { name: "Alpha One", realm: "EU-PvE", faction: "H", role: "d" },
+        { name: "Beta Two", realm: "EU-PvE", faction: "H", role: "r" },
+      ],
+    }, { "cf-connecting-ip": "198.51.100.20" }),
+  );
+  // 3rd new name from another IP hits daily new-name budget
+  const rNewOver = await h2(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_B,
+      chars: [{ name: "Gamma Three", realm: "EU-PvE", faction: "H", role: "r" }],
+    }, { "cf-connecting-ip": "198.51.100.21" }),
+  );
+  assert.equal(rNewOver.status, 429);
+  assert.deepEqual(await rNewOver.json(), { ok: false, why: "daily_budget" });
+  assert.equal(store2.getName("EU-PvE", "H", "gamma three"), null);
+});
+
+test("fix round: per-address daily new-name cap, Cloudflare rate-limiter bindings, and same-hour counter map cap", async () => {
+  const store = createFakeStore();
+  const sendCounters = new Map();
+  const handler = createHandler({
+    store,
+    env: ENV,
+    now: () => 1765091400,
+    sendCounters,
+    maxNewNamesPerAddrDay: 2,
+    maxCounterEntries: 50,
+  });
+
+  // Two installs from the same IPv6 /64 can add at most 2 new names per day
+  const r1 = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [
+        { name: "Alpha One", realm: "EU-PvE", faction: "H", role: "d" },
+        { name: "Beta Two", realm: "EU-PvE", faction: "H", role: "r" },
+      ],
+    }, { "cf-connecting-ip": "2001:db8:9:1::1" }),
+  );
+  assert.equal(r1.status, 200);
+
+  const r2 = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_B,
+      chars: [{ name: "Gamma Three", realm: "EU-PvE", faction: "H", role: "r" }],
+    }, { "cf-connecting-ip": "2001:db8:9:1::2" }),
+  );
+  assert.equal(r2.status, 429);
+  assert.equal(store.getName("EU-PvE", "H", "gamma three"), null);
+
+  // Same-hour counter map never grows unboundedly beyond maxCounterEntries
+  for (let i = 0; i < 80; i++) {
+    await handler(
+      post("/v1/send", { v: 1, install: INSTALL_A, chars: [] }, { "cf-connecting-ip": `198.51.100.${i + 1}` }),
+    );
+  }
+  assert.ok(sendCounters.size <= 50, `expected sendCounters.size <= 50, got ${sendCounters.size}`);
+
+  // Cloudflare SEND_LIMITER and TAKEOFF_LIMITER bindings are honored when present
+  const limitedEnv = {
+    ...ENV,
+    SEND_LIMITER: { limit: async () => ({ success: false }) },
+    TAKEOFF_LIMITER: { limit: async () => ({ success: false }) },
+  };
+  const hLimited = createHandler({ store, env: limitedEnv, now: () => 1765091400 });
+  const rSendLim = await hLimited(post("/v1/send", { v: 1, install: INSTALL_A, chars: [] }, { "cf-connecting-ip": "198.51.100.250" }));
+  assert.equal(rSendLim.status, 429);
+  const rTakeLim = await hLimited(
+    post("/v1/takeoff", { name: "Alpha One", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "198.51.100.250" }),
+  );
+  assert.equal(rTakeLim.status, 429);
 });

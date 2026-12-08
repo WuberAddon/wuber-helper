@@ -336,3 +336,69 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
   assert.equal(batchCalls, 2);
   assert.equal(lists.get("EU-PvE\0H").ver, verBefore);
 });
+
+test("D1 removeBothFactions keeps real owner relistable on second takeoff and marks site_final only for other install", async () => {
+  const names = new Map();
+  const removed = new Map();
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          const s = sql.replace(/\s+/g, " ").trim().toLowerCase();
+          return {
+            async first() {
+              if (s.startsWith("select added_by from names")) {
+                return names.get(`${args[0]}\0${args[1]}\0${args[2]}`) || null;
+              }
+              if (s.startsWith("select why, by_install from removed")) {
+                return removed.get(`${args[0]}\0${args[1]}`) || null;
+              }
+              return null;
+            },
+            async all() { return { results: [] }; },
+            async run() {
+              if (s.startsWith("delete from names")) {
+                const k = `${args[0]}\0${args[1]}\0${args[2]}`;
+                const had = names.delete(k);
+                return { success: true, meta: { changes: had ? 1 : 0 } };
+              }
+              if (s.startsWith("insert into lists")) return { success: true, meta: { changes: 1 } };
+              if (s.startsWith("insert into removed")) {
+                const [realm, key, at, byInstall] = args;
+                const rk = `${realm}\0${key}`;
+                const prev = removed.get(rk);
+                removed.set(rk, { realm, key, why: "site", at, by_install: byInstall || prev?.by_install || "" });
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (s.startsWith("update removed set why = 'site_final'")) {
+                const [at, realm, key] = args;
+                removed.set(`${realm}\0${key}`, { realm, key, why: "site_final", at, by_install: "" });
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (s.startsWith("update removed set why = 'site'")) {
+                const [at, byInstall, realm, key] = args;
+                removed.set(`${realm}\0${key}`, { realm, key, why: "site", at, by_install: byInstall });
+                return { success: true, meta: { changes: 1 } };
+              }
+              return { success: true, meta: { changes: 0 } };
+            },
+          };
+        },
+      };
+    },
+  };
+  const store = createD1Store(db);
+
+  // Owner h1 relisted -> second takeoff by owner returns to 'site' (not 'site_final')
+  removed.set("EU-PvE\0mia farwalker", { realm: "EU-PvE", key: "mia farwalker", why: "site_relisted", at: 100, by_install: "h1" });
+  names.set("EU-PvE\0H\0mia farwalker", { added_by: "h1" });
+  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 200 });
+  assert.equal(removed.get("EU-PvE\0mia farwalker").why, "site");
+  assert.equal(removed.get("EU-PvE\0mia farwalker").by_install, "h1");
+
+  // Different install h2 relisted -> second takeoff marks 'site_final'
+  removed.set("EU-PvE\0dan oakhollow", { realm: "EU-PvE", key: "dan oakhollow", why: "site_relisted", at: 100, by_install: "h1" });
+  names.set("EU-PvE\0H\0dan oakhollow", { added_by: "h2" });
+  await store.removeBothFactions({ realm: "EU-PvE", key: "dan oakhollow", why: "site", at: 200 });
+  assert.equal(removed.get("EU-PvE\0dan oakhollow").why, "site_final");
+});

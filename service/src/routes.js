@@ -2,7 +2,10 @@ import {
   ALLOWED_TAKEOFF_ORIGIN,
   MAX_BODY_BYTES,
   MAX_CHARS_PER_INSTALL,
+  MAX_COUNTER_ENTRIES,
+  MAX_DAILY_NEW_NAMES,
   MAX_DAILY_WRITES,
+  MAX_NEW_NAMES_PER_ADDR_DAY,
   MAX_SEEN_PER_DAY,
   MAX_SEEN_PER_SEND,
   MAX_SENDS_PER_ADDR_HOUR,
@@ -129,19 +132,29 @@ export function normalizeAddressKey(rawIp) {
   return `${full[0]}:${full[1]}:${full[2]}:${full[3]}::/64`;
 }
 
-function checkWindowLimit(counters, key, hour, max) {
-  if (counters.size > 5000) {
+function checkWindowLimit(counters, key, hour, max, maxEntries = MAX_COUNTER_ENTRIES) {
+  if (counters.size >= maxEntries) {
     for (const [k, v] of counters) {
       if (v.hour !== hour) counters.delete(k);
     }
   }
   const rec = counters.get(key);
-  if (!rec || rec.hour !== hour) {
-    counters.set(key, { hour, count: 1 });
+  if (rec) {
+    if (rec.hour !== hour) {
+      counters.delete(key);
+      counters.set(key, { hour, count: 1 });
+      return true;
+    }
+    if (rec.count >= max) return false;
+    rec.count += 1;
     return true;
   }
-  if (rec.count >= max) return false;
-  rec.count += 1;
+  while (counters.size >= maxEntries) {
+    const oldestKey = counters.keys().next().value;
+    if (oldestKey === undefined) break;
+    counters.delete(oldestKey);
+  }
+  counters.set(key, { hour, count: 1 });
   return true;
 }
 
@@ -153,6 +166,9 @@ export function createHandler({
   takeoffCounters = new Map(),
   sendCounters = new Map(),
   maxDailyWrites = MAX_DAILY_WRITES,
+  maxDailyNewNames = MAX_DAILY_NEW_NAMES,
+  maxNewNamesPerAddrDay = MAX_NEW_NAMES_PER_ADDR_DAY,
+  maxCounterEntries = MAX_COUNTER_ENTRIES,
 }) {
   const salt = typeof env.INSTALL_SALT === "string" && env.INSTALL_SALT.length >= 16 ? env.INSTALL_SALT : null;
 
@@ -192,7 +208,7 @@ export function createHandler({
         const res = await env.TAKEOFF_LIMITER.limit({ key: addrHash });
         if (!res.success) return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
       }
-      if (!checkWindowLimit(takeoffCounters, addrHash, Math.floor(nowSec / 3600), MAX_TAKEOFF_PER_HOUR)) {
+      if (!checkWindowLimit(takeoffCounters, addrHash, Math.floor(nowSec / 3600), MAX_TAKEOFF_PER_HOUR, maxCounterEntries)) {
         return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
       }
       const parsed = await readJsonBody(request);
@@ -245,7 +261,7 @@ export function createHandler({
         const res = await env.SEND_LIMITER.limit({ key: addrHash });
         if (!res.success) return jsonResponse(429, { ok: false, why: "rate_limit" });
       }
-      if (!checkWindowLimit(sendCounters, addrHash, Math.floor(nowSec / 3600), MAX_SENDS_PER_ADDR_HOUR)) {
+      if (!checkWindowLimit(sendCounters, addrHash, Math.floor(nowSec / 3600), MAX_SENDS_PER_ADDR_HOUR, maxCounterEntries)) {
         return jsonResponse(429, { ok: false, why: "rate_limit" });
       }
       const parsed = await readJsonBody(request);
@@ -279,12 +295,15 @@ export function createHandler({
 
       const res = await store.applySend({
         installHash,
+        addrHash,
         today,
         off: offEntries,
         chars: charEntries,
         seen: seenEntries,
         maxChars: MAX_CHARS_PER_INSTALL,
         maxDailyWrites,
+        maxDailyNewNames,
+        maxNewNamesPerAddrDay,
         maxSendsPerDay: MAX_SENDS_PER_DAY,
         maxSeenPerDay: MAX_SEEN_PER_DAY,
       });

@@ -15,12 +15,15 @@ export function createD1Store(db) {
   return assertStore({
     async applySend({
       installHash,
+      addrHash = "",
       today,
       off,
       chars,
       seen,
       maxChars = 50,
       maxDailyWrites = 50000,
+      maxDailyNewNames = 5000,
+      maxNewNamesPerAddrDay = 100,
       maxSendsPerDay = 60,
       maxSeenPerDay = 1000,
     }) {
@@ -33,6 +36,9 @@ export function createD1Store(db) {
         q("SELECT sends, seen FROM installs WHERE hash = ? AND day = ?", "__daily_budget__", today),
         q("SELECT COUNT(*) AS cnt FROM names WHERE added_by = ?", installHash),
       ];
+      if (addrHash) {
+        readStmts.push(q("SELECT sends, seen FROM installs WHERE hash = ? AND day = ?", `__addr_new__:${addrHash}`, today));
+      }
 
       const nameKeysToRead = new Map();
       for (const o of off) {
@@ -75,14 +81,15 @@ export function createD1Store(db) {
         return { rateLimited: true, dailyBudget: false, takenOff: [] };
       }
       const budgetRow = readRes[1]?.results?.[0];
-      const budgetSends = budgetRow ? budgetRow.sends : 0;
-      if (budgetSends >= maxDailyWrites) {
-        return { rateLimited: false, dailyBudget: true, takenOff: [] };
-      }
+      const budgetRows = budgetRow ? budgetRow.sends : 0;
+      const budgetNewNames = budgetRow ? budgetRow.seen : 0;
 
       let ownedCount = readRes[2]?.results?.[0] ? Number(readRes[2].results[0].cnt) : 0;
-      const nameMap = new Map();
       let idx = 3;
+      const addrNewRow = addrHash ? readRes[idx++]?.results?.[0] : null;
+      const addrNewNames = addrNewRow ? addrNewRow.sends : 0;
+
+      const nameMap = new Map();
       for (let i = 0; i < nameList.length; i++) {
         const row = readRes[idx++]?.results?.[0];
         if (row) nameMap.set(nk(row.realm, row.faction, row.key), row);
@@ -108,12 +115,30 @@ export function createD1Store(db) {
         dirtyLists.add(pk(o.realm, o.faction));
       }
 
+      if (budgetRows >= maxDailyWrites) {
+        for (const rf of dirtyLists) {
+          const sep = rf.indexOf("\0");
+          writeStmts.push(markDirtyStmt(rf.slice(0, sep), rf.slice(sep + 1)));
+        }
+        if (writeStmts.length > 0) await db.batch(writeStmts);
+        return { rateLimited: false, dailyBudget: chars.length > 0 || seen.length > 0 || off.length === 0, takenOff: [] };
+      }
+
       const takenOff = [];
+      let newNamesAdded = 0;
+      let newNameBudgetExceeded = false;
+      let addrNewLimitExceeded = false;
       for (const c of chars) {
         const rKey = rk(c.realm, c.key);
         const rem = remMap.get(rKey);
         if (rem) {
-          if (rem.why === "strike" || rem.why === "site_final") continue;
+          if (rem.why === "strike") continue;
+          if (rem.why === "site_final") {
+            if (takenOff.length < maxChars) {
+              takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
+            }
+            continue;
+          }
           if (rem.why === "site") {
             if (!c.relist || rem.by_install !== installHash) {
               if (takenOff.length < maxChars) {
@@ -133,6 +158,14 @@ export function createD1Store(db) {
         const prev = nameMap.get(k);
         if (!prev) {
           if (ownedCount >= maxChars) continue;
+          if (budgetNewNames + newNamesAdded >= maxDailyNewNames) {
+            newNameBudgetExceeded = true;
+            continue;
+          }
+          if (addrHash && addrNewNames + newNamesAdded >= maxNewNamesPerAddrDay) {
+            addrNewLimitExceeded = true;
+            continue;
+          }
           writeStmts.push(
             q(
               "INSERT INTO names (realm, faction, key, name, role, last_open, place, confirmed_day, added_by) " +
@@ -148,9 +181,18 @@ export function createD1Store(db) {
             last_open: 0, place: 0, confirmed_day: today, added_by: installHash,
           });
           ownedCount += 1;
+          newNamesAdded += 1;
           dirtyLists.add(pk(c.realm, c.faction));
         } else if (prev.added_by !== installHash) {
           if (prev.confirmed_day >= today - 30 || ownedCount >= maxChars) continue;
+          if (budgetNewNames + newNamesAdded >= maxDailyNewNames) {
+            newNameBudgetExceeded = true;
+            continue;
+          }
+          if (addrHash && addrNewNames + newNamesAdded >= maxNewNamesPerAddrDay) {
+            addrNewLimitExceeded = true;
+            continue;
+          }
           writeStmts.push(
             q(
               "UPDATE names SET name = ?, role = ?, confirmed_day = ?, added_by = ? " +
@@ -163,6 +205,7 @@ export function createD1Store(db) {
           prev.confirmed_day = today;
           prev.added_by = installHash;
           ownedCount += 1;
+          newNamesAdded += 1;
           dirtyLists.add(pk(c.realm, c.faction));
         } else {
           if (prev.name === c.name && prev.role === c.role && prev.confirmed_day === today) continue;
@@ -212,6 +255,8 @@ export function createD1Store(db) {
         writeStmts.push(markDirtyStmt(rf.slice(0, sep), rf.slice(sep + 1)));
       }
 
+      const extraInstallRows = addrHash && newNamesAdded > 0 ? 3 : 2;
+      const rowsWritten = writeStmts.length + extraInstallRows;
       writeStmts.push(
         q(
           "INSERT INTO installs (hash, day, sends, seen) VALUES (?, ?, 1, ?) " +
@@ -219,14 +264,27 @@ export function createD1Store(db) {
           installHash, today, acceptedSeen.length,
         ),
         q(
-          "INSERT INTO installs (hash, day, sends, seen) VALUES ('__daily_budget__', ?, 1, 0) " +
-            "ON CONFLICT(hash, day) DO UPDATE SET sends = sends + 1",
-          today,
+          "INSERT INTO installs (hash, day, sends, seen) VALUES ('__daily_budget__', ?, ?, ?) " +
+            "ON CONFLICT(hash, day) DO UPDATE SET sends = sends + excluded.sends, seen = seen + excluded.seen",
+          today, rowsWritten, newNamesAdded,
         ),
       );
+      if (addrHash && newNamesAdded > 0) {
+        writeStmts.push(
+          q(
+            "INSERT INTO installs (hash, day, sends, seen) VALUES (?, ?, ?, 0) " +
+              "ON CONFLICT(hash, day) DO UPDATE SET sends = sends + excluded.sends",
+            `__addr_new__:${addrHash}`, today, newNamesAdded,
+          ),
+        );
+      }
 
       await db.batch(writeStmts);
-      return { rateLimited: false, dailyBudget: false, takenOff };
+      return {
+        rateLimited: addrNewLimitExceeded,
+        dailyBudget: !addrNewLimitExceeded && newNameBudgetExceeded,
+        takenOff,
+      };
     },
     async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy, canAdd = true }) {
       const prev = await q(
@@ -329,10 +387,25 @@ export function createD1Store(db) {
       const prev = await q("SELECT why, by_install FROM removed WHERE realm = ? AND key = ?", realm, key).first();
       if (prev?.why === "strike") return;
       if (!deletedAny && !prev) return;
-      if (prev && (prev.why === "site_relisted" || prev.why === "site_final")) {
+      if (prev?.why === "site_final") {
         await q(
           "UPDATE removed SET why = 'site_final', at = ?, by_install = '' WHERE realm = ? AND key = ?",
           at, realm, key,
+        ).run();
+        return;
+      }
+      if (prev?.why === "site_relisted") {
+        const isOtherInstall = Boolean(owner) && owner !== prev.by_install;
+        if (isOtherInstall) {
+          await q(
+            "UPDATE removed SET why = 'site_final', at = ?, by_install = '' WHERE realm = ? AND key = ?",
+            at, realm, key,
+          ).run();
+          return;
+        }
+        await q(
+          "UPDATE removed SET why = 'site', at = ?, by_install = ? WHERE realm = ? AND key = ?",
+          at, prev.by_install || owner || "", realm, key,
         ).run();
         return;
       }

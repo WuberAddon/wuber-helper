@@ -11,3 +11,13 @@ crons = ["*/15 * * * *"]
 binding = "DB"
 database_name = "wuber-helper"
 database_id = "PASTE_DATABASE_ID_HERE"
+
+[[ratelimits]]
+name = "SEND_LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "TAKEOFF_LIMITER"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }
