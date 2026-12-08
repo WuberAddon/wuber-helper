@@ -1,0 +1,177 @@
+import { assertStore } from "./store.js";
+
+const nk = (r, f, k) => `${r}\0${f}\0${k}`;
+const pk = (r, f) => `${r}\0${f}`;
+const rk = (r, k) => `${r}\0${k}`;
+const ik = (h, d) => `${h}\0${d}`;
+
+/** Create an in-memory store for unit tests, recording all written values. */
+export function createFakeStore() {
+  const names = new Map();
+  const removed = new Map();
+  const installs = new Map();
+  const lists = new Map();
+  const writes = [];
+
+  function markDirty(realm, faction) {
+    const key = pk(realm, faction);
+    const cur = lists.get(key) || { realm, faction, body: "", made: 0, dirty: 1 };
+    cur.dirty = 1;
+    lists.set(key, cur);
+  }
+
+  return assertStore({
+    writes,
+    async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy, canAdd = true }) {
+      const k = nk(realm, faction, key);
+      const prev = names.get(k);
+      if (!prev) {
+        if (!canAdd) return { changed: false, gained: false };
+        const row = {
+          realm, faction, key, name, role,
+          last_open: 0,
+          place: 0,
+          confirmed_day: confirmedDay,
+          added_by: addedBy,
+        };
+        names.set(k, row);
+        writes.push({ op: "upsertName", ...row });
+        markDirty(realm, faction);
+        return { changed: true, gained: true };
+      }
+      if (prev.added_by !== addedBy) {
+        if (prev.confirmed_day >= confirmedDay - 30) {
+          return { changed: false, gained: false };
+        }
+        if (!canAdd) return { changed: false, gained: false };
+        const row = {
+          realm, faction, key, name, role,
+          last_open: prev.last_open,
+          place: prev.place,
+          confirmed_day: confirmedDay,
+          added_by: addedBy,
+        };
+        names.set(k, row);
+        writes.push({ op: "upsertName", ...row });
+        markDirty(realm, faction);
+        return { changed: true, gained: true };
+      }
+      if (prev.name === name && prev.role === role && prev.confirmed_day === confirmedDay) {
+        return { changed: false, gained: false };
+      }
+      const row = {
+        realm, faction, key, name, role,
+        last_open: prev.last_open,
+        place: prev.place,
+        confirmed_day: confirmedDay,
+        added_by: prev.added_by,
+      };
+      names.set(k, row);
+      writes.push({ op: "upsertName", ...row });
+      markDirty(realm, faction);
+      return { changed: true, gained: false };
+    },
+    async markSeen({ realm, faction, key, at, place }) {
+      const row = names.get(nk(realm, faction, key));
+      if (!row || row.role !== "d") return false;
+      row.last_open = at;
+      row.place = place;
+      writes.push({ op: "markSeen", realm, faction, key, at, place });
+      markDirty(realm, faction);
+      return true;
+    },
+    async removeName({ realm, faction, key, addedBy }) {
+      const k = nk(realm, faction, key);
+      const row = names.get(k);
+      if (!row || row.added_by !== addedBy) return false;
+      names.delete(k);
+      writes.push({ op: "removeName", realm, faction, key, addedBy });
+      markDirty(realm, faction);
+      return true;
+    },
+    async removeBothFactions({ realm, key, why, at, byInstall = "" }) {
+      const prev = removed.get(rk(realm, key));
+      let owner = byInstall;
+      for (const faction of ["H", "A"]) {
+        const k = nk(realm, faction, key);
+        const row = names.get(k);
+        if (row) {
+          if (!owner) owner = row.added_by;
+          names.delete(k);
+          markDirty(realm, faction);
+        }
+      }
+      if (why === "strike" || !prev || prev.why !== "strike") {
+        const rec = { realm, key, why, at, by_install: why === "strike" ? "" : owner };
+        removed.set(rk(realm, key), rec);
+        writes.push({ op: "removeBothFactions", ...rec });
+      }
+    },
+    async clearRemoved({ realm, key }) {
+      removed.delete(rk(realm, key));
+      writes.push({ op: "clearRemoved", realm, key });
+    },
+    async forgetInstall(hash) {
+      let deleted = 0;
+      for (const [k, row] of names.entries()) {
+        if (row.added_by === hash) {
+          names.delete(k);
+          markDirty(row.realm, row.faction);
+          deleted++;
+        }
+      }
+      writes.push({ op: "forgetInstall", hash, deleted });
+      return deleted;
+    },
+    async isRemoved(realm, key) {
+      const rec = removed.get(rk(realm, key));
+      return rec ? { why: rec.why, by_install: rec.by_install } : null;
+    },
+    async countToday(hash, day) {
+      const rec = installs.get(ik(hash, day));
+      return rec ? { sends: rec.sends, seen: rec.seen } : { sends: 0, seen: 0 };
+    },
+    async recordSend(hash, day, seenCount) {
+      const k = ik(hash, day);
+      const cur = installs.get(k) || { hash, day, sends: 0, seen: 0 };
+      cur.sends += 1;
+      cur.seen += seenCount;
+      installs.set(k, cur);
+      writes.push({ op: "recordSend", ...cur });
+    },
+    async countInstallNames(hash) {
+      let n = 0;
+      for (const row of names.values()) if (row.added_by === hash) n++;
+      return n;
+    },
+    async hasName(realm, faction, key) {
+      return names.has(nk(realm, faction, key));
+    },
+    async dropOlderThan(cutoffDay, today) {
+      for (const [k, row] of names.entries()) {
+        if (row.confirmed_day < cutoffDay) {
+          names.delete(k);
+          markDirty(row.realm, row.faction);
+        }
+      }
+      for (const [k, row] of installs.entries()) {
+        if (row.day < today) installs.delete(k);
+      }
+      writes.push({ op: "dropOlderThan", cutoffDay, today });
+    },
+    getName(realm, faction, key) {
+      return names.get(nk(realm, faction, key)) || null;
+    },
+    isDirty(realm, faction) {
+      const rec = lists.get(pk(realm, faction));
+      return rec ? rec.dirty === 1 : false;
+    },
+    clearDirty(realm, faction) {
+      const rec = lists.get(pk(realm, faction));
+      if (rec) rec.dirty = 0;
+    },
+    countNamesSync() {
+      return names.size;
+    },
+  });
+}
