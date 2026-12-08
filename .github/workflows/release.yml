@@ -76,3 +76,49 @@ jobs:
             --draft `
             --title "Wuber Helper $($env:VERSION)" `
             --notes-file app/DOWNLOAD.md
+
+  msix:
+    needs: release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Determine release version
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ver = if ($tag.StartsWith('v')) { $tag.Substring(1) } else { $tag }
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Publish single-file executable
+        run: >
+          dotnet publish app/WuberHelper/WuberHelper.csproj
+          -c Release -r win-x64 --self-contained
+          -p:PublishSingleFile=true
+          -p:EnableCompressionInSingleFile=true
+          -p:Version=${{ env.VERSION }}
+          -o release-out/publish
+
+      - name: Build unsigned Store package
+        shell: pwsh
+        run: |
+          & app/msix/build-msix.ps1 `
+            -Version $env:VERSION `
+            -PublishDir release-out/publish `
+            -OutDir release-out/msix `
+            -MakeUpload
+
+      - name: Attach Store package to draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $uploadPath = "release-out/msix/WuberHelper-$($env:VERSION)-x64.msixupload"
+          $msixPath = "release-out/msix/WuberHelper-$($env:VERSION)-x64.msix"
+          gh release upload $env:GITHUB_REF_NAME $uploadPath $msixPath --clobber

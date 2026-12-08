@@ -35,3 +35,9 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $ver -ne $expected) {
             throw "Expected '$expected' (exit 0), got '$ver' (exit $LASTEXITCODE)"
           }
+      - name: Build unsigned MSIX package
+        shell: pwsh
+        run: |
+          $pub = Join-Path $env:RUNNER_TEMP "wh-pub-test"
+          $msixOut = Join-Path $env:RUNNER_TEMP "wh-msix-test"
+          & app/msix/build-msix.ps1 -PublishDir $pub -OutDir $msixOut -MakeUpload

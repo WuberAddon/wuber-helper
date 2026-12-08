@@ -118,7 +118,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
 internal sealed class TrayApp : ApplicationContext
 {
     private readonly CoreEngineAdapter _engine;
-    private readonly IStartupRegistry _startup = new HkcuStartupRegistry();
+    private readonly IStartupRegistry _startup = StartupRegistration.Create();
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly System.Windows.Forms.Timer _timer;

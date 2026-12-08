@@ -1,26 +1,65 @@
 using System.Reflection;
+using WuberHelper.Core;
 
 namespace WuberHelper;
 
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
         if (args.Length > 0 && string.Equals(args[0], "--version", StringComparison.Ordinal))
         {
             Console.WriteLine(GetDisplayVersion());
-            return;
+            return 0;
+        }
+
+        if (args.Length >= 2 && string.Equals(args[0], "--self-check-folder", StringComparison.Ordinal))
+        {
+            return RunSelfCheckFolder(args[1]);
         }
 
         using var singleInstance = new Mutex(true, @"Local\WuberHelper_SingleInstance", out bool createdNew);
-        if (!createdNew) return;
+        if (!createdNew) return 0;
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => LogUnhandledError("UI", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             LogUnhandledError("Domain", e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString() ?? "Unknown error"));
         ApplicationConfiguration.Initialize();
         Application.Run(new TrayApp());
+        return 0;
+    }
+
+    internal static int RunSelfCheckFolder(string folder)
+    {
+        GameInstallInfo info = GameFolders.Find(folder);
+        if (!info.Found || string.IsNullOrWhiteSpace(info.ClientFolder))
+        {
+            Console.Error.WriteLine(info.Error ?? "Game folder not found.");
+            return 1;
+        }
+
+        int parsedSnapshots = 0;
+        foreach (string saved in info.SavedFiles)
+        {
+            if (SavedFileReader.ReadFile(saved).Success)
+                parsedSnapshots++;
+        }
+
+        var sampleList = new RealmList(
+            1,
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            "EU-PvE",
+            "H",
+            [new ListEntry("Selfcheck", "driver", DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 1411)]);
+        var lists = new Dictionary<(string Realm, string Faction), RealmList>
+        {
+            [("EU-PvE", "H")] = sampleList
+        };
+        DataFileWriter.Write(info.ClientFolder, info.InterfaceVersion, lists, [("EU-PvE", "H")]);
+        string dataPath = Path.Combine(info.ClientFolder, "Interface", "AddOns", "WuberHelper", "Data.lua");
+        Console.WriteLine($"Wrote {dataPath} (snapshots read: {parsedSnapshots})");
+        return 0;
     }
 
     internal static string GetDisplayVersion()
