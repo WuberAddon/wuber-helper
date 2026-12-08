@@ -80,6 +80,10 @@ public sealed class MainWindow : ThemedForm
         charsInner.Controls.Add(WuberTheme.Eyebrow("YOUR CHARACTERS"), 0, 0);
         charsInner.Controls.Add(_charsTable, 0, 1);
         charsInner.Controls.Add(clickerNoteLabel, 0, 2);
+        _charsTable.SizeChanged += (_, _) =>
+        {
+            if (_charsTable.Width > 0) clickerNoteLabel.MaximumSize = new Size(Math.Max(320, _charsTable.Width), 0);
+        };
         var charsCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
         charsCard.Controls.Add(charsInner);
 

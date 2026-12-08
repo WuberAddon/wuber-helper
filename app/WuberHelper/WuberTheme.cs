@@ -208,29 +208,55 @@ internal sealed class DarkComboBox : ComboBox
 
     protected override void OnDrawItem(DrawItemEventArgs e)
     {
-        if (e.Index < 0) return;
-        bool selected = (e.State & DrawItemState.Selected) != 0;
-        Color bg = !Enabled ? WuberTheme.PanelBg : (selected ? WuberTheme.Panel2Bg : WuberTheme.InputBg);
+        bool isEdit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+        bool selected = !isEdit && (e.State & DrawItemState.Selected) != 0;
+        Color bg = !Enabled ? ColorTranslator.FromHtml("#12121D") : (selected ? WuberTheme.Panel2Bg : WuberTheme.InputBg);
         Color fg = !Enabled ? WuberTheme.Dim : (selected ? WuberTheme.Gold : WuberTheme.Text);
         using var br = new SolidBrush(bg);
         e.Graphics.FillRectangle(br, e.Bounds);
+        if (e.Index < 0 || e.Index >= Items.Count) return;
         TextRenderer.DrawText(e.Graphics, Items[e.Index]?.ToString() ?? string.Empty, Font, e.Bounds, fg,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
     }
 
+    internal void InvokeWndProcForTest(ref Message m) => WndProc(ref m);
+
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x000F && m.WParam != IntPtr.Zero)
+        {
+            m.WParam = IntPtr.Zero;
+        }
         base.WndProc(ref m);
         if (m.Msg is not (0x000F or 0x0317 or 0x0318)) return; // WM_PAINT, WM_PRINT, WM_PRINTCLIENT
-        using Graphics g = m.WParam != IntPtr.Zero ? Graphics.FromHdc(m.WParam) : Graphics.FromHwnd(Handle);
-        Color bg = Enabled ? WuberTheme.InputBg : ColorTranslator.FromHtml("#12121D");
-        Color border = Enabled ? WuberTheme.IronHi : WuberTheme.Iron;
-        Rectangle arrowRect = new(Width - 19, 1, 18, Height - 2);
-        using (var br = new SolidBrush(bg)) g.FillRectangle(br, arrowRect);
-        using (var pen = new Pen(border, 1f)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-        int ax = Width - 12, ay = Height / 2 - 2;
-        using var chev = new Pen(Enabled ? WuberTheme.Muted : WuberTheme.Dim, 1.5f);
-        g.DrawLines(chev, [new Point(ax, ay), new Point(ax + 3, ay + 3), new Point(ax + 6, ay)]);
+        if (!IsHandleCreated || Width <= 0 || Height <= 0) return;
+
+        try
+        {
+            using Graphics g = m.Msg == 0x000F
+                ? Graphics.FromHwnd(Handle)
+                : (m.WParam != IntPtr.Zero ? Graphics.FromHdc(m.WParam) : Graphics.FromHwnd(Handle));
+
+            Color bg = Enabled ? WuberTheme.InputBg : ColorTranslator.FromHtml("#12121D");
+            Color border = Focused ? WuberTheme.Gold : (Enabled ? WuberTheme.IronHi : WuberTheme.Iron);
+            Color fg = Enabled ? WuberTheme.Text : WuberTheme.Dim;
+
+            using (var br = new SolidBrush(bg)) g.FillRectangle(br, new Rectangle(0, 0, Width, Height));
+            string text = SelectedIndex >= 0 && SelectedIndex < Items.Count ? (Items[SelectedIndex]?.ToString() ?? string.Empty) : Text;
+            if (!string.IsNullOrEmpty(text))
+            {
+                Rectangle textRect = new(6, 1, Math.Max(0, Width - 24), Math.Max(0, Height - 2));
+                TextRenderer.DrawText(g, text, Font, textRect, fg,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+            using (var pen = new Pen(border, 1f)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            int ax = Width - 12, ay = Height / 2 - 2;
+            using var chev = new Pen(Enabled ? WuberTheme.Muted : WuberTheme.Dim, 1.5f);
+            g.DrawLines(chev, [new Point(ax, ay), new Point(ax + 3, ay + 3), new Point(ax + 6, ay)]);
+        }
+        catch (Exception ex) when (ex is ExternalException or ArgumentException or InvalidOperationException)
+        {
+        }
     }
 }
 
