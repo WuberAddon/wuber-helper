@@ -1,0 +1,28 @@
+# Deploying the Wuber Helper list service
+
+Run these commands from the `service/` folder. Secrets belong only in Worker secrets — never put them in a file, a commit, a chat line, or a log.
+
+1. Sign in to Cloudflare:
+   ```sh
+   npx wrangler login
+   ```
+2. Create the D1 database:
+   ```sh
+   npx wrangler d1 create wuber-helper
+   ```
+   Copy the `database_id` it prints and paste it into `wrangler.toml` (the database ID is not a secret).
+3. Apply the schema to the remote database:
+   ```sh
+   npx wrangler d1 execute wuber-helper --remote --file schema.sql
+   ```
+4. Set the two Worker secrets:
+   ```sh
+   npx wrangler secret put ADMIN_TOKEN
+   npx wrangler secret put INSTALL_SALT
+   ```
+   Use a random string of at least 16 characters for `INSTALL_SALT`.
+5. Deploy the Worker:
+   ```sh
+   npx wrangler deploy
+   ```
+6. Share only the resulting `workers.dev` address.
