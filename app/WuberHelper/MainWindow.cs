@@ -12,18 +12,18 @@ public sealed class MainWindow : ThemedForm
     private readonly Func<ClickerConfirmDialog, bool> _showClickerConfirm;
     private readonly LampBadge _lamp = new();
     private readonly PortalControl _portal = new(crestMode: false);
-    private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 12) };
-    private readonly TableLayoutPanel _charsTable = new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0) };
+    private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0) };
+    private readonly TableLayoutPanel _charsTable = new() { Name = "charsTable", AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0) };
     private readonly Dictionary<string, DarkCheckBox> _charBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _charStatuses = new(StringComparer.OrdinalIgnoreCase);
     private readonly Label _listSummaryLabel = new() { AutoSize = true, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 4) };
-    private readonly Label _sentLabel = new() { AutoSize = true, Font = WuberTheme.UiFont, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 8) };
+    private readonly Label _sentLabel = new() { Name = "sentSummaryLabel", AutoSize = true, Font = WuberTheme.UiFont, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 8), Anchor = AnchorStyles.Left };
 
     internal bool AllowClose;
     public Button pauseButton { get; } = new() { Name = "pauseButton", Text = "Pause", Margin = new Padding(0, 0, 8, 0) };
     public Button forgetButton { get; } = new() { Name = "forgetButton", Text = "Take all my names off", Margin = new Padding(0, 0, 8, 0) };
     public Button websiteButton { get; } = new() { Name = "websiteButton", Text = "Open the website", Margin = new Padding(0) };
-    public Button seeSentButton { get; } = new() { Name = "seeSentButton", Text = "See exactly what was sent", Margin = new Padding(0) };
+    public Button seeSentButton { get; } = new() { Name = "seeSentButton", Text = "See exactly what was sent", Margin = new Padding(0), Anchor = AnchorStyles.Left };
     public CheckBox startWithWindowsCheckBox { get; } = new DarkCheckBox { Name = "startWithWindowsCheckBox", Text = "Start with Windows", Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 16, 0) };
 
     public Label clickerNoteLabel { get; } = new()
@@ -65,12 +65,17 @@ public sealed class MainWindow : ThemedForm
         websiteButton.Click += (_, _) => _openUrl("https://wuber.io/");
         seeSentButton.Click += (_, _) => ShowSendLog();
 
-        var crest = new PictureBox { Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(28, 28), Margin = new Padding(0, 0, 10, 0) };
-        var titleLbl = new Label { Text = "Wuber Helper 1.0.0", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text, Anchor = AnchorStyles.Left };
-        var brandRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        brandRow.Controls.AddRange([crest, titleLbl]);
+        var crest = new PictureBox { Name = "headerLogo", Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(56, 56), Margin = new Padding(0, 0, 12, 0), Anchor = AnchorStyles.Left };
+        var titleLbl = new Label { Text = "Wuber Helper 1.0.0", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 2), Anchor = AnchorStyles.Left };
+        var titleStack = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Margin = new Padding(0), Anchor = AnchorStyles.Left };
+        titleStack.Controls.Add(titleLbl, 0, 0);
+        titleStack.Controls.Add(_gameLabel, 0, 1);
+        var brandRow = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0), Anchor = AnchorStyles.Left };
+        brandRow.Controls.Add(crest, 0, 0);
+        brandRow.Controls.Add(titleStack, 1, 0);
 
-        var header = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 0, 0, 8) };
+        _lamp.Anchor = AnchorStyles.Right;
+        var header = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 0, 0, 12) };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(brandRow, 0, 0);
@@ -87,12 +92,11 @@ public sealed class MainWindow : ThemedForm
         var charsCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
         charsCard.Controls.Add(charsInner);
 
-        var meterLeft = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 18, 0) };
-        meterLeft.Controls.AddRange([
-            WuberTheme.Eyebrow("THE LIST ON THIS PC"),
-            _listSummaryLabel,
-            new Label { Text = "Restart the game once so it finds the Wuber list. After that, /reload is enough.", AutoSize = true, ForeColor = WuberTheme.Dim }
-        ]);
+        var meterLeft = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Margin = new Padding(0, 0, 18, 0), Anchor = AnchorStyles.Left };
+        meterLeft.Controls.Add(WuberTheme.Eyebrow("THE LIST ON THIS PC"), 0, 0);
+        meterLeft.Controls.Add(_listSummaryLabel, 0, 1);
+        meterLeft.Controls.Add(new Label { Text = "Restart the game once so it finds the Wuber list. After that, /reload is enough.", AutoSize = true, ForeColor = WuberTheme.Dim, Margin = new Padding(0) }, 0, 2);
+        _portal.Anchor = AnchorStyles.None;
         var meterGrid = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
         meterGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         meterGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -102,13 +106,16 @@ public sealed class MainWindow : ThemedForm
         var meterCard = new CardPanel(WuberTheme.MeterBg, WuberTheme.Gold) { Margin = new Padding(0, 0, 0, 12) };
         meterCard.Controls.Add(meterGrid);
 
-        var sentInner = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
-        sentInner.Controls.AddRange([_sentLabel, seeSentButton]);
+        var sentInner = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
+        sentInner.Controls.Add(_sentLabel, 0, 0);
+        sentInner.Controls.Add(seeSentButton, 0, 1);
         var sentCard = new CardPanel(WuberTheme.Panel2Bg, WuberTheme.Iron) { Margin = new Padding(0, 0, 0, 12) };
         sentCard.Controls.Add(sentInner);
 
-        var btnGroup = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        btnGroup.Controls.AddRange([pauseButton, forgetButton, websiteButton]);
+        var btnGroup = new TableLayoutPanel { AutoSize = true, ColumnCount = 3, Margin = new Padding(0), Anchor = AnchorStyles.Right };
+        btnGroup.Controls.Add(pauseButton, 0, 0);
+        btnGroup.Controls.Add(forgetButton, 1, 0);
+        btnGroup.Controls.Add(websiteButton, 2, 0);
         var bottomBar = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
         bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -118,11 +125,10 @@ public sealed class MainWindow : ThemedForm
         var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.Controls.Add(header, 0, 0);
-        root.Controls.Add(_gameLabel, 0, 1);
-        root.Controls.Add(charsCard, 0, 2);
-        root.Controls.Add(meterCard, 0, 3);
-        root.Controls.Add(sentCard, 0, 4);
-        root.Controls.Add(bottomBar, 0, 5);
+        root.Controls.Add(charsCard, 0, 1);
+        root.Controls.Add(meterCard, 0, 2);
+        root.Controls.Add(sentCard, 0, 3);
+        root.Controls.Add(bottomBar, 0, 4);
         SetContent(root);
         FormClosing += (_, e) => { if (!AllowClose) { e.Cancel = true; Hide(); } };
         RefreshView();
@@ -150,7 +156,34 @@ public sealed class MainWindow : ThemedForm
         _charBoxes.Clear();
         _charStatuses.Clear();
 
-        int row = 0;
+        string[] headers = ["CHARACTER", "REALM TYPE", "SIDE", "ROLE", "STATUS"];
+        for (int c = 0; c < headers.Length; c++)
+        {
+            _charsTable.Controls.Add(new Label
+            {
+                Text = headers[c],
+                AutoSize = true,
+                Font = WuberTheme.EyebrowFont,
+                ForeColor = WuberTheme.Dim,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 0, c == headers.Length - 1 ? 0 : 14, 6)
+            }, c, 0);
+        }
+
+        int statusWidth = TextRenderer.MeasureText("Not on the list", WuberTheme.EyebrowFont).Width + 16;
+        foreach (CharacterChoice c in _engine.Settings.Characters)
+        {
+            bool listMe = !listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) || lm;
+            string s = !listMe
+                ? "\"List me\" is off in Wuber"
+                : (c.WasListed
+                    ? "On the list"
+                    : (c.TakenOffOnSite && !c.Ticked ? "Taken off on wuber.io. Tick to list again." : "Not on the list"));
+            int w = TextRenderer.MeasureText(s, WuberTheme.EyebrowFont).Width + 16;
+            if (w > statusWidth) statusWidth = w;
+        }
+
+        int row = 1;
         foreach (CharacterChoice c in _engine.Settings.Characters)
         {
             bool listMe = !listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) || lm;
@@ -162,7 +195,7 @@ public sealed class MainWindow : ThemedForm
                     ? "On the list"
                     : (c.TakenOffOnSite && !c.Ticked ? "Taken off on wuber.io. Tick to list again." : "Not on the list"));
 
-            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Margin = new Padding(0, 3, 14, 3) };
+            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
             bool reverting = false;
             cb.CheckedChanged += async (_, _) =>
             {
@@ -185,9 +218,10 @@ public sealed class MainWindow : ThemedForm
             };
 
             TagLabel realmTag = WuberTheme.CreateTag(c.Realm, WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
-            realmTag.Margin = new Padding(0, 3, 12, 3);
-            var facLbl = new Label { Text = fac, AutoSize = true, ForeColor = listMe ? WuberTheme.Muted : WuberTheme.Dim, Margin = new Padding(0, 6, 12, 3) };
-            var roleLbl = new Label { Text = role, AutoSize = true, ForeColor = listMe ? WuberTheme.Muted : WuberTheme.Dim, Margin = new Padding(0, 6, 12, 3) };
+            realmTag.Anchor = AnchorStyles.Left;
+            realmTag.Margin = new Padding(0, 3, 14, 3);
+            var facLbl = new Label { Text = fac, AutoSize = true, Font = WuberTheme.UiFont, ForeColor = listMe ? WuberTheme.Text : WuberTheme.Dim, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
+            var roleLbl = new Label { Text = role, AutoSize = true, Font = WuberTheme.UiFont, ForeColor = listMe ? WuberTheme.Text : WuberTheme.Dim, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
 
             TagLabel statusTag = !listMe
                 ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#13131F"), WuberTheme.Dim, WuberTheme.Iron)
@@ -195,6 +229,8 @@ public sealed class MainWindow : ThemedForm
                     ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#2D2610"), WuberTheme.Gold, ColorTranslator.FromHtml("#4D4020"))
                     : WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#1B1B2A"), WuberTheme.Muted, WuberTheme.Iron));
             statusTag.Name = $"statusTag_{c.Name}";
+            statusTag.MinimumSize = new Size(statusWidth, 0);
+            statusTag.Anchor = AnchorStyles.Left;
             statusTag.Margin = new Padding(0, 3, 0, 3);
 
             _charsTable.Controls.Add(cb, 0, row);
@@ -206,6 +242,7 @@ public sealed class MainWindow : ThemedForm
             _charStatuses[c.Name] = status;
             row++;
         }
+        _charsTable.RowCount = row;
 
         int totalNames = 0;
         List<string> listLines = _engine.HeldLists.Values.Select(l =>

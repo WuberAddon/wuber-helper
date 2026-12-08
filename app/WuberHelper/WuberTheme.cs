@@ -272,6 +272,7 @@ internal sealed class TagLabel : Label
         ForeColor = fg;
         Font = WuberTheme.EyebrowFont;
         AutoSize = true;
+        TextAlign = ContentAlignment.MiddleCenter;
         UseMnemonic = false;
         Padding = new Padding(6, 3, 6, 3);
         Margin = new Padding(0, 2, 0, 2);
@@ -378,12 +379,78 @@ internal sealed class PortalControl : Control
         DoubleBuffered = true;
         SetStyle(ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
-        Size = crestMode ? new Size(112, 112) : new Size(86, 86);
+        Size = crestMode ? new Size(112, 112) : new Size(96, 96);
         _portalImg = WuberTheme.LoadImage("WuberHelper.Resources.portal-256.png");
         _crestImg = crestMode ? WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png") : null;
         _timer = new System.Windows.Forms.Timer { Interval = 33 };
         _timer.Tick += (_, _) => { _phase += 0.033f; Invalidate(); };
         _timer.Start();
+    }
+
+    internal readonly record struct BadgeLayout(RectangleF Plate, Rectangle NumberRect, Rectangle LabelRect, float NumberFontSize, float LabelFontSize);
+
+    internal static string FormatBadgeCount(int count) =>
+        count > 999 ? $"{count / 1000.0:0.0}k" : count.ToString();
+
+    internal static BadgeLayout ComputeBadgeLayout(int width, int height, string countText, FontFamily family)
+    {
+        float cx = width / 2f;
+        float cy = height / 2f;
+        float core = Math.Min(width, height) * 0.68f;
+        float radius = core / 2f;
+        float safeRadius = Math.Max(4f, radius - 3f);
+        RectangleF plate = new(cx - radius, cy - radius, core, core);
+
+        float labelFontSize = Math.Max(9f, width * 0.115f);
+        float numberFontSize = Math.Max(13f, width * 0.27f);
+        Size numSize = Size.Empty;
+        Size lblSize = Size.Empty;
+
+        const int gap = 2;
+        while (labelFontSize >= 7f)
+        {
+            using var lblFont = new Font(family, labelFontSize, FontStyle.Regular, GraphicsUnit.Pixel);
+            lblSize = TextRenderer.MeasureText("names", lblFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+            float testNum = numberFontSize;
+            bool fits = false;
+            while (testNum >= 9f)
+            {
+                using var numFont = new Font(family, testNum, FontStyle.Bold, GraphicsUnit.Pixel);
+                numSize = TextRenderer.MeasureText(countText, numFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+                int totalH = numSize.Height + gap + lblSize.Height;
+                float topY = cy - totalH / 2f;
+                float lblTopY = topY + numSize.Height + gap;
+
+                bool fitsNum = BoxFitsCircle(cx, cy, safeRadius, cx - numSize.Width / 2f, topY, numSize.Width, numSize.Height);
+                bool fitsLbl = BoxFitsCircle(cx, cy, safeRadius, cx - lblSize.Width / 2f, lblTopY, lblSize.Width, lblSize.Height);
+                if (fitsNum && fitsLbl)
+                {
+                    numberFontSize = testNum;
+                    fits = true;
+                    break;
+                }
+                testNum -= 0.5f;
+            }
+            if (fits) break;
+            labelFontSize -= 0.5f;
+        }
+
+        int finalH = numSize.Height + gap + lblSize.Height;
+        int startY = (int)MathF.Round(cy - finalH / 2f);
+        Rectangle numberRect = new((int)MathF.Round(cx - numSize.Width / 2f), startY, numSize.Width, numSize.Height);
+        Rectangle labelRect = new((int)MathF.Round(cx - lblSize.Width / 2f), startY + numSize.Height + gap, lblSize.Width, lblSize.Height);
+        return new BadgeLayout(plate, numberRect, labelRect, numberFontSize, labelFontSize);
+    }
+
+    private static bool BoxFitsCircle(float cx, float cy, float r, float x, float y, float w, float h)
+    {
+        float r2 = r * r;
+        float dx1 = x - cx, dx2 = x + w - cx;
+        float dy1 = y - cy, dy2 = y + h - cy;
+        return dx1 * dx1 + dy1 * dy1 <= r2
+            && dx2 * dx2 + dy1 * dy1 <= r2
+            && dx1 * dx1 + dy2 * dy2 <= r2
+            && dx2 * dx2 + dy2 * dy2 <= r2;
     }
 
     internal void SetState(int count, bool paused)
@@ -450,19 +517,19 @@ internal sealed class PortalControl : Control
         }
         else
         {
-            float core = Width * 0.60f;
-            RectangleF cr = new(cx - core / 2f, cy - core / 2f, core, core);
-            using var coreBrush = new SolidBrush(Color.FromArgb(240, 14, 12, 26));
-            using var goldPen = new Pen(Color.FromArgb(175, 249, 197, 62), 1.5f);
-            g.FillEllipse(coreBrush, cr);
-            g.DrawEllipse(goldPen, cr);
+            string countText = FormatBadgeCount(_count);
+            BadgeLayout layout = ComputeBadgeLayout(Width, Height, countText, WuberTheme.HeadingFont.FontFamily);
+            using var coreBrush = new SolidBrush(Color.FromArgb(242, 14, 12, 26));
+            using var goldPen = new Pen(Color.FromArgb(185, 249, 197, 62), 1.5f);
+            g.FillEllipse(coreBrush, layout.Plate);
+            g.DrawEllipse(goldPen, layout.Plate);
 
-            TextRenderer.DrawText(g, _count.ToString(), WuberTheme.HeadingFont,
-                new Rectangle((int)cr.X, (int)cr.Y + 4, (int)cr.Width, (int)(cr.Height * 0.56f)),
-                WuberTheme.Gold, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom);
-            TextRenderer.DrawText(g, "NAMES", WuberTheme.EyebrowFont,
-                new Rectangle((int)cr.X, (int)(cr.Y + cr.Height * 0.54f), (int)cr.Width, (int)(cr.Height * 0.36f)),
-                WuberTheme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
+            using var numFont = new Font(WuberTheme.HeadingFont.FontFamily, layout.NumberFontSize, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var lblFont = new Font(WuberTheme.UiFont.FontFamily, layout.LabelFontSize, FontStyle.Regular, GraphicsUnit.Pixel);
+            TextRenderer.DrawText(g, countText, numFont, layout.NumberRect, WuberTheme.Gold,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "names", lblFont, layout.LabelRect, WuberTheme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         }
     }
 
