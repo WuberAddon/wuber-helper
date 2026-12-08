@@ -74,7 +74,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
         _watcher?.Dispose();
         _watcher = GameInfo.Found && GameInfo.SavedFiles.Count > 0 ? new SavedFileWatcher(GameInfo.SavedFiles) : null;
         if (_watcher is not null && GameInfo.ClientFolder is not null)
-            _engine.AttachWatcher(_watcher, GameInfo.ClientFolder, GameInfo.InterfaceVersion);
+            _engine.AttachWatcher(_watcher, ReadSnapshots, GameInfo.ClientFolder, GameInfo.InterfaceVersion);
     }
 
     public IReadOnlyList<string> ReadSendLog() => _sendLog.ReadLines();
@@ -145,7 +145,8 @@ internal sealed class TrayApp : ApplicationContext
         {
             if (_engine.Settings.Characters.Count > 0 && !_engine.Settings.Paused)
             {
-                await _engine.RefreshAsync();
+                if (_engine.Settings.HasPendingRemovals) await _engine.SyncAsync();
+                else await _engine.RefreshAsync();
                 (_activeForm as MainWindow)?.RefreshView();
             }
         };
@@ -159,15 +160,23 @@ internal sealed class TrayApp : ApplicationContext
 
     private async Task RefreshAndUpdateAsync()
     {
-        await _engine.RefreshAsync();
+        if (!_engine.Settings.Paused && _engine.Settings.HasPendingRemovals)
+            await _engine.SyncAsync();
+        else
+            await _engine.RefreshAsync();
         (_activeForm as MainWindow)?.RefreshView();
     }
 
-    private void TogglePause()
+    private async void TogglePause()
     {
         _engine.SetPaused(!_engine.Settings.Paused);
         _pauseItem.Text = _engine.Settings.Paused ? "Resume" : "Pause";
         (_activeForm as MainWindow)?.RefreshView();
+        if (!_engine.Settings.Paused && _engine.Settings.HasPendingRemovals)
+        {
+            await _engine.SyncAsync();
+            (_activeForm as MainWindow)?.RefreshView();
+        }
     }
 
     private void ShowWindow()

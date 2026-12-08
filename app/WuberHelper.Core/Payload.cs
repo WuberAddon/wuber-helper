@@ -37,11 +37,28 @@ public static class PayloadBuilder
         {
             if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction)) continue;
             bool hasSnap = listMeByChar.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool listMe);
-            if (c.Ticked && (!hasSnap || listMe))
+            if (hasSnap)
             {
-                if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite));
+                if (listMe)
+                {
+                    if (c.Ticked)
+                    {
+                        if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite));
+                    }
+                    else if (c.WasListed || c.PendingOff)
+                    {
+                        off.Add(new(c.Name, c.Realm, c.Faction));
+                    }
+                }
+                else if (c.Ticked || c.WasListed || c.PendingOff)
+                {
+                    off.Add(new(c.Name, c.Realm, c.Faction));
+                }
             }
-            else if ((c.Ticked && hasSnap && !listMe) || (!c.Ticked && c.WasListed)) off.Add(new(c.Name, c.Realm, c.Faction));
+            else if (!c.Ticked && (c.WasListed || c.PendingOff))
+            {
+                off.Add(new(c.Name, c.Realm, c.Faction));
+            }
         }
 
         Dictionary<(string Realm, string NameLower), (string Faction, string Name)> heldLookup = new();

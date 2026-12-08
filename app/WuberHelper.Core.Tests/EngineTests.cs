@@ -292,6 +292,140 @@ public sealed class EngineTests
         }
     }
 
+    [Fact]
+    public async Task Sync_UpdatesLastKnownListMeAndPersists_OffInAnySnapshotWins()
+    {
+        var (settings, _, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        try
+        {
+            var snap1 = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: true, WasDriver: true)], []);
+            var snap2 = new AccountSnapshot("ACC2", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: false, WasDriver: true)], []);
+            var handler = new FakeHandler();
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            Assert.True(settings.Characters[0].LastKnownListMe);
+            await engine.SyncAsync([snap1, snap2], game, 16001);
+
+            Assert.False(settings.Characters[0].LastKnownListMe);
+            HelperSettings reloaded = HelperSettings.Load(settingsPath);
+            Assert.False(reloaded.Characters[0].LastKnownListMe);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Sync_NetworkFailure_KeepsPendingOffAndWasListed_RetriesOnNextSync()
+    {
+        var (settings, _, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        settings.Characters[0].Ticked = false;
+        settings.Characters[0].WasListed = true;
+        settings.Characters[0].PendingOff = false;
+        try
+        {
+            var handler = new FakeHandler { ThrowOnRequest = true };
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            bool okFail = await engine.SyncAsync([], game, 16001);
+            Assert.False(okFail);
+            Assert.True(settings.Characters[0].PendingOff);
+            Assert.True(settings.Characters[0].WasListed);
+            Assert.True(settings.HasPendingRemovals);
+            HelperSettings reloaded = HelperSettings.Load(settingsPath);
+            Assert.True(reloaded.Characters[0].PendingOff);
+            Assert.True(reloaded.Characters[0].WasListed);
+
+            handler.ThrowOnRequest = false;
+            bool okRetry = await engine.SyncAsync([], game, 16001);
+            Assert.True(okRetry);
+            Assert.False(settings.Characters[0].PendingOff);
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.False(settings.HasPendingRemovals);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Forget_NetworkFailure_SetsPendingForgetAndRetriesOnSync()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        settings.Characters[0].WasListed = true;
+        try
+        {
+            var handler = new FakeHandler { ThrowOnRequest = true };
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            ApiResponse res = await engine.ForgetAsync();
+            Assert.False(res.Ok);
+            Assert.True(settings.PendingForget);
+            Assert.False(settings.Characters[0].Ticked);
+            Assert.True(settings.Characters[0].WasListed);
+            Assert.True(settings.HasPendingRemovals);
+            HelperSettings reloaded = HelperSettings.Load(settingsPath);
+            Assert.True(reloaded.PendingForget);
+            Assert.False(reloaded.Characters[0].Ticked);
+
+            handler.ThrowOnRequest = false;
+            handler.Requests.Clear();
+            bool syncOk = await engine.SyncAsync(snaps, game, 16001);
+            Assert.True(syncOk);
+            Assert.Single(handler.Requests);
+            Assert.Equal("/v1/forget", handler.Requests[0].Path);
+            Assert.False(settings.PendingForget);
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.False(settings.Characters[0].PendingOff);
+            Assert.False(settings.HasPendingRemovals);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AttachWatcher_WithReadAllSnapshots_ReadsAllAccountsOnChange()
+    {
+        var (settings, _, temp, game) = CreateTestContext(paused: false);
+        string file1 = Path.Combine(temp, "acc1.lua");
+        File.WriteAllText(file1, "-- initial\n");
+        try
+        {
+            var handler = new FakeHandler();
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, Path.Combine(temp, "settings.json"));
+            using var watcher = new SavedFileWatcher([file1], settleMilliseconds: 20);
+
+            var snap1 = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: true, WasDriver: true)], []);
+            var snap2 = new AccountSnapshot("ACC2", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: false, WasDriver: true)], []);
+            engine.AttachWatcher(watcher, () => [snap1, snap2], game, 16001);
+
+            File.WriteAllText(file1, "-- changed\n");
+            for (int i = 0; i < 40 && handler.Requests.Count == 0; i++)
+                await Task.Delay(50);
+
+            Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Post && r.Path == "/v1/send" && !r.Body!.Contains("\"chars\":[{"));
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
     private sealed class ScriptedSendHandler(Queue<string> postAnswers) : HttpMessageHandler
     {
         public List<string> PostBodies { get; } = new();

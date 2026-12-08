@@ -1165,6 +1165,100 @@ public sealed class WindowTests
         });
     }
 
+    [Fact]
+    public void MainWindow_DuplicateCharacterAcrossSnapshots_ListMeOffWinsAndUsesLastKnownListMeWhenAbsent()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings
+            {
+                Install = new string('a', 32),
+                Characters =
+                [
+                    new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, LastKnownListMe = true },
+                    new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = false, LastKnownListMe = false }
+                ]
+            };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap1 = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", true, true)], Array.Empty<DriverSighting>());
+            var snap2 = new AccountSnapshot("ACC2", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", false, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap1, snap2]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.Equal("\"List me\" is off in Wuber", form.GetCharacterStatusText("Mia Farwalker"));
+            Assert.False(form.GetCharacterCheckBox("Mia Farwalker")!.Enabled);
+            Assert.Equal("\"List me\" is off in Wuber", form.GetCharacterStatusText("Dan Oakhollow"));
+            Assert.False(form.GetCharacterCheckBox("Dan Oakhollow")!.Enabled);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_UntickWhilePaused_ShowsWaitingToSend_ResumeTriggersSync()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings
+            {
+                Install = new string('a', 32),
+                Paused = true,
+                Characters =
+                [
+                    new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true }
+                ]
+            };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", true, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            form.GetCharacterCheckBox("Mia Farwalker")!.Checked = false;
+            Application.DoEvents();
+
+            Assert.True(settings.Characters[0].PendingOff);
+            Assert.Equal(0, engine.SyncCount);
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Mia Farwalker"));
+
+            form.pauseButton.PerformClick();
+            Application.DoEvents();
+
+            Assert.False(settings.Paused);
+            Assert.Equal(1, engine.SyncCount);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_PendingForget_ShowsWaitingToSendAndSentLabelNote()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings
+            {
+                Install = new string('a', 32),
+                PendingForget = true,
+                Characters =
+                [
+                    new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = false, WasListed = true }
+                ]
+            };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", true, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Mia Farwalker"));
+            Assert.Contains("Take all my names off is waiting to send.", form.GetSentText(), StringComparison.Ordinal);
+        });
+    }
+
     private static IEnumerable<Control> GetAllControls(Control root)
     {
         foreach (Control c in root.Controls)
