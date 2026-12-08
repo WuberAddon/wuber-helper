@@ -1,0 +1,71 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace WuberHelper.Core;
+
+public sealed record ListEntry(string Name, string Role, long LastHeard, int Place);
+public sealed record RealmList(int V, long Made, string Realm, string Faction, IReadOnlyList<ListEntry> Names);
+public sealed record PayloadChar([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction, [property: JsonPropertyName("role")] string Role);
+public sealed record PayloadOff([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction);
+public sealed record PayloadSeen([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("place")] int Place);
+public sealed record SendPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("chars")] IReadOnlyList<PayloadChar> Chars, [property: JsonPropertyName("off")] IReadOnlyList<PayloadOff> Off, [property: JsonPropertyName("seen")] IReadOnlyList<PayloadSeen> Seen);
+public sealed record ForgetPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install);
+
+public static class PayloadBuilder
+{
+    public const int MaxChars = 50, MaxSeen = 200, MaxPayloadBytes = 16 * 1024;
+
+    public static SendPayload Build(AccountSnapshot snapshot, HelperSettings settings, IReadOnlyDictionary<(string Realm, string Faction), RealmList> heldLists) =>
+        Build([snapshot], settings, heldLists);
+
+    public static SendPayload Build(IEnumerable<AccountSnapshot> snapshots, HelperSettings settings, IReadOnlyDictionary<(string Realm, string Faction), RealmList> heldLists)
+    {
+        List<AccountSnapshot> snapList = snapshots.ToList();
+        Dictionary<(string Name, string Realm), bool> listMeByChar = new();
+        foreach (CharacterRecord r in snapList.SelectMany(s => s.Characters))
+            listMeByChar[(r.Name.ToLowerInvariant(), r.RealmType)] = listMeByChar.TryGetValue((r.Name.ToLowerInvariant(), r.RealmType), out bool prev) ? prev && r.ListMe : r.ListMe;
+
+        List<PayloadChar> chars = new();
+        List<PayloadOff> off = new();
+        foreach (CharacterChoice c in settings.Characters)
+        {
+            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction)) continue;
+            bool hasSnap = listMeByChar.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool listMe);
+            if (c.Ticked && (!hasSnap || listMe))
+            {
+                if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role));
+            }
+            else if ((c.Ticked && hasSnap && !listMe) || (!c.Ticked && c.WasListed)) off.Add(new(c.Name, c.Realm, c.Faction));
+        }
+
+        Dictionary<(string Realm, string NameLower), (string Faction, string Name)> heldLookup = new();
+        foreach (((string realm, string faction), RealmList list) in heldLists)
+            if (ListRules.IsValidRealmType(realm) && ListRules.IsValidFaction(faction))
+                foreach (ListEntry e in list.Names) heldLookup.TryAdd((realm, e.Name.ToLowerInvariant()), (faction, e.Name));
+
+        Dictionary<(string NameLower, string Realm, string Faction), PayloadSeen> seenMap = new();
+        foreach (DriverSighting s in snapList.SelectMany(x => x.Sightings))
+        {
+            if (s.Unlisted || s.At <= 0 || !NameValidator.IsValidName(s.Name) || !ListRules.IsValidRealmType(s.RealmType)) continue;
+            if (!heldLookup.TryGetValue((s.RealmType, s.Name.ToLowerInvariant()), out var match)) continue;
+            var k = (s.Name.ToLowerInvariant(), s.RealmType, match.Faction);
+            if (!seenMap.TryGetValue(k, out PayloadSeen? prev) || s.At > prev.At) seenMap[k] = new(match.Name, s.RealmType, match.Faction, s.At, 0);
+        }
+        return new(1, settings.Install, chars, off, seenMap.Values.OrderByDescending(x => x.At).ThenBy(x => x.Name, StringComparer.Ordinal).Take(MaxSeen).ToList());
+    }
+
+    public static string Serialize(SendPayload payload)
+    {
+        string json = JsonSerializer.Serialize(payload);
+        List<PayloadSeen>? trimmed = null;
+        while (Encoding.UTF8.GetByteCount(json) > MaxPayloadBytes && (trimmed ??= payload.Seen.ToList()).Count > 0)
+        {
+            trimmed.RemoveAt(trimmed.Count - 1);
+            json = JsonSerializer.Serialize(payload with { Seen = trimmed });
+        }
+        return json;
+    }
+
+    public static string SerializeForget(ForgetPayload payload) => JsonSerializer.Serialize(payload);
+}
