@@ -252,6 +252,26 @@ public sealed class PayloadTests
         Assert.False(bad.PendingOff);
     }
 
+    [Fact]
+    public void Build_UntickedWithSentUnconfirmed_AddsToOff()
+    {
+        var ch = new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = false, WasListed = false, SentUnconfirmed = true };
+        var settings = new HelperSettings
+        {
+            Install = "0123456789abcdef0123456789abcdef",
+            Characters = [ch]
+        };
+        var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: true, WasDriver: true)], []);
+
+        SendPayload withSnap = PayloadBuilder.Build([snap], settings, new Dictionary<(string, string), RealmList>());
+        Assert.Single(withSnap.Off);
+        Assert.Equal("Mia Farwalker", withSnap.Off[0].Name);
+
+        SendPayload withoutSnap = PayloadBuilder.Build(Array.Empty<AccountSnapshot>(), settings, new Dictionary<(string, string), RealmList>());
+        Assert.Single(withoutSnap.Off);
+        Assert.Equal("Mia Farwalker", withoutSnap.Off[0].Name);
+    }
+
     private static string Suffix(int i)
     {
         Span<char> buf = stackalloc char[4];

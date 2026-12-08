@@ -25,6 +25,7 @@ public sealed class CharacterChoice
     public bool TakenOffOnSite { get; set; }
     public bool LastKnownListMe { get; set; } = true;
     public bool PendingOff { get; set; }
+    public bool SentUnconfirmed { get; set; }
 }
 
 public sealed record ServiceEndpoints([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("service")] string Service, [property: JsonPropertyName("lists")] string Lists)
@@ -43,7 +44,7 @@ public sealed class HelperSettings
     public bool StartWithWindows { get; set; }
     public List<CharacterChoice> Characters { get; set; } = new();
     [JsonIgnore]
-    public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || (!c.Ticked && c.WasListed));
+    public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "settings.json");
 
     public static HelperSettings Load(string? path = null)

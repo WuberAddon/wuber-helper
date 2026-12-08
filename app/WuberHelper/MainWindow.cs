@@ -241,7 +241,7 @@ public sealed class MainWindow : ThemedForm
                 }
                 c.Ticked = cb.Checked;
                 if (cb.Checked) _engine.Settings.PendingForget = false;
-                c.PendingOff = !cb.Checked && (c.WasListed || c.PendingOff);
+                c.PendingOff = !cb.Checked && (c.WasListed || c.SentUnconfirmed || c.PendingOff);
                 _engine.SaveSettings();
                 if (!_engine.Settings.Paused) await _engine.SyncAsync();
                 RefreshView();
@@ -316,7 +316,7 @@ public sealed class MainWindow : ThemedForm
 
     private string GetCharacterStatus(CharacterChoice c, bool listMe)
     {
-        bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || (!c.Ticked && c.WasListed) || (c.Ticked && listMe && !c.WasListed);
+        bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)) || (c.Ticked && listMe && !c.WasListed);
         if (waitingToSend) return "Waiting to send";
         if (!listMe) return "\"List me\" is off in Wuber";
         if (c.WasListed) return "On the list";

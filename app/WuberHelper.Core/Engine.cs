@@ -54,10 +54,11 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         {
             if (!NameValidator.IsValidName(ch.Name) || !ListRules.IsValidRealmType(ch.Realm) || !ListRules.IsValidFaction(ch.Faction))
             {
-                if (ch.PendingOff || ch.WasListed)
+                if (ch.PendingOff || ch.WasListed || ch.SentUnconfirmed)
                 {
                     ch.PendingOff = false;
                     ch.WasListed = false;
+                    ch.SentUnconfirmed = false;
                     settingsChanged = true;
                 }
             }
@@ -70,6 +71,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
             if (sentSet.Contains(k))
             {
+                if (!ch.WasListed && !ch.SentUnconfirmed) { ch.SentUnconfirmed = true; settingsChanged = true; }
                 if (ch.PendingOff) { ch.PendingOff = false; settingsChanged = true; }
             }
             else if (offSet.Contains(k))
@@ -92,12 +94,14 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                     {
                         ch.Ticked = false;
                         ch.WasListed = false;
+                        ch.SentUnconfirmed = false;
                         ch.PendingOff = false;
                         ch.TakenOffOnSite = true;
                     }
                     else
                     {
                         ch.WasListed = true;
+                        ch.SentUnconfirmed = false;
                         ch.PendingOff = false;
                         ch.TakenOffOnSite = false;
                     }
@@ -105,6 +109,21 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                 else if (offSet.Contains(k))
                 {
                     ch.WasListed = false;
+                    ch.SentUnconfirmed = false;
+                    ch.PendingOff = false;
+                }
+            }
+            if (settingsPath is not null) settings.Save(settingsPath);
+        }
+        else if (res.OffApplied && offSet.Count > 0)
+        {
+            foreach (CharacterChoice ch in settings.Characters)
+            {
+                var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
+                if (offSet.Contains(k))
+                {
+                    ch.WasListed = false;
+                    ch.SentUnconfirmed = false;
                     ch.PendingOff = false;
                 }
             }
@@ -174,7 +193,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         if (res.Ok)
         {
             settings.PendingForget = false;
-            foreach (CharacterChoice c in settings.Characters) { c.WasListed = false; c.PendingOff = false; }
+            foreach (CharacterChoice c in settings.Characters) { c.WasListed = false; c.SentUnconfirmed = false; c.PendingOff = false; }
             if (settingsPath is not null) settings.Save(settingsPath);
         }
         return res;

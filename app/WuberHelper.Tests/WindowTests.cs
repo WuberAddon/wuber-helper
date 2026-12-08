@@ -1337,6 +1337,39 @@ public sealed class WindowTests
         Assert.Contains("version=\"1.0.2.0\"", xml, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void MainWindow_TickedSentUnconfirmed_UntickQueuesPendingOffAndShowsWaitingToSend()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings
+            {
+                Install = new string('a', 32),
+                Paused = true,
+                Characters =
+                [
+                    new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = false, SentUnconfirmed = true }
+                ]
+            };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", true, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Mia Farwalker"));
+
+            form.GetCharacterCheckBox("Mia Farwalker")!.Checked = false;
+            Application.DoEvents();
+
+            Assert.True(settings.Characters[0].PendingOff);
+            Assert.True(settings.HasPendingRemovals);
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Mia Farwalker"));
+        });
+    }
+
     private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> fn) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

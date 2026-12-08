@@ -495,6 +495,101 @@ public sealed class EngineTests
         }
     }
 
+    [Fact]
+    public async Task Tick_FirstSendFailsNoAnswer_Untick_NextSendCarriesOffAndClearsPending()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        settings.Characters[0].Ticked = true;
+        settings.Characters[0].WasListed = false;
+        settings.Characters[0].SentUnconfirmed = false;
+        try
+        {
+            var handler = new FakeHandler { ThrowOnRequest = true };
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            bool okFail = await engine.SyncAsync(snaps, game, 16001);
+            Assert.False(okFail);
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.True(settings.Characters[0].SentUnconfirmed);
+            HelperSettings reloaded = HelperSettings.Load(settingsPath);
+            Assert.True(reloaded.Characters[0].SentUnconfirmed);
+
+            // User unticks Mia after the unconfirmed send
+            settings.Characters[0].Ticked = false;
+            Assert.True(settings.HasPendingRemovals);
+
+            handler.ThrowOnRequest = false;
+            handler.Requests.Clear();
+            bool okRetry = await engine.SyncAsync(snaps, game, 16001);
+            Assert.True(okRetry);
+            Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Post && r.Path == "/v1/send" && r.Body!.Contains("\"off\":[{\"name\":\"Mia Farwalker\""));
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.False(settings.Characters[0].SentUnconfirmed);
+            Assert.False(settings.Characters[0].PendingOff);
+            Assert.False(settings.HasPendingRemovals);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Send_OverBudgetWithOffApplied_ClearsOffAndKeepsCharsUnconfirmed()
+    {
+        var (settings, _, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        settings.Characters[0].Ticked = false;
+        settings.Characters[0].WasListed = true;
+        settings.Characters[0].PendingOff = true;
+        settings.Characters.Add(new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = true, WasListed = false });
+        var snaps = new[]
+        {
+            new AccountSnapshot("ACC1", "EU-PvE",
+            [
+                new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: true, WasDriver: true),
+                new CharacterRecord("Dan Oakhollow", "EU-PvE", ListMe: true, WasDriver: false)
+            ], [])
+        };
+        try
+        {
+            var handler = new OverBudgetOffAppliedHandler();
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            bool ok = await engine.SyncAsync(snaps, game, 16001);
+            Assert.False(ok);
+            Assert.False(settings.Characters[0].PendingOff);
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.False(settings.Characters[0].SentUnconfirmed);
+            Assert.False(settings.Characters[1].WasListed);
+            Assert.True(settings.Characters[1].SentUnconfirmed);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    private sealed class OverBudgetOffAppliedHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/v1/send")
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Content = new StringContent("""{"ok":false,"why":"daily_budget","off_applied":true}""", Encoding.UTF8, "application/json")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
     private sealed class ScriptedSendHandler(Queue<string> postAnswers) : HttpMessageHandler
     {
         public List<string> PostBodies { get; } = new();

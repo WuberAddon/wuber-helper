@@ -49,17 +49,17 @@ public static class PayloadBuilder
                     {
                         if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite));
                     }
-                    else if (c.WasListed || c.PendingOff)
+                    else if (c.WasListed || c.SentUnconfirmed || c.PendingOff)
                     {
                         off.Add(new(c.Name, c.Realm, c.Faction));
                     }
                 }
-                else if (c.Ticked || c.WasListed || c.PendingOff)
+                else if (c.Ticked || c.WasListed || c.SentUnconfirmed || c.PendingOff)
                 {
                     off.Add(new(c.Name, c.Realm, c.Faction));
                 }
             }
-            else if (c.PendingOff || (!c.Ticked && c.WasListed))
+            else if (c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)))
             {
                 off.Add(new(c.Name, c.Realm, c.Faction));
             }
