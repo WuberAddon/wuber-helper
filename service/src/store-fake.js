@@ -31,7 +31,7 @@ export function createFakeStore() {
       chars,
       seen,
       maxChars = 50,
-      maxDailyWrites = 50000,
+      maxDailyWrites = 30000,
       maxDailyNewNames = 5000,
       maxNewNamesPerAddrDay = 100,
       maxSendsPerDay = 60,
@@ -54,7 +54,12 @@ export function createFakeStore() {
       }
 
       if (budget.sends >= maxDailyWrites) {
-        return { rateLimited: false, dailyBudget: chars.length > 0 || seen.length > 0 || off.length === 0, takenOff: [] };
+        return {
+          rateLimited: false,
+          dailyBudget: chars.length > 0 || seen.length > 0 || off.length === 0,
+          offApplied: off.length > 0,
+          takenOff: [],
+        };
       }
 
       const addrRec = addrHash ? (installs.get(ik(`__addr_new__:${addrHash}`, today)) || { sends: 0, seen: 0 }) : { sends: 0, seen: 0 };
@@ -73,7 +78,7 @@ export function createFakeStore() {
             }
             continue;
           }
-          if (rem.why === "site") {
+          if (rem.why === "site" || rem.why === "site_2") {
             if (!c.relist || rem.by_install !== installHash) {
               if (takenOff.length < maxChars) {
                 takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
@@ -81,7 +86,7 @@ export function createFakeStore() {
               continue;
             }
             if (ownedCount >= maxChars) continue;
-            rem.why = "site_relisted";
+            rem.why = rem.why === "site" ? "site_relisted_1" : "site_relisted_2";
             rowsWritten += 1;
             writes.push({ op: "relistRemoved", realm: c.realm, key: c.key });
           }
@@ -151,6 +156,7 @@ export function createFakeStore() {
       return {
         rateLimited: addrNewLimitExceeded,
         dailyBudget: !addrNewLimitExceeded && newNameBudgetExceeded,
+        offApplied: off.length > 0,
         takenOff,
       };
     },
@@ -250,15 +256,15 @@ export function createFakeStore() {
         writes.push({ op: "removeBothFactions", ...rec });
         return;
       }
-      if (prev?.why === "site_relisted") {
-        const isOtherInstall = Boolean(owner) && owner !== prev.by_install;
-        if (isOtherInstall) {
-          const rec = { realm, key, why: "site_final", at, by_install: "" };
-          removed.set(rk(realm, key), rec);
-          writes.push({ op: "removeBothFactions", ...rec });
-          return;
-        }
-        const rec = { realm, key, why: "site", at, by_install: prev.by_install || owner || "" };
+      if (!deletedAny) return;
+      if (prev?.why === "site_relisted_2") {
+        const rec = { realm, key, why: "site_final", at, by_install: "" };
+        removed.set(rk(realm, key), rec);
+        writes.push({ op: "removeBothFactions", ...rec });
+        return;
+      }
+      if (prev?.why === "site_relisted_1" || prev?.why === "site_relisted") {
+        const rec = { realm, key, why: "site_2", at, by_install: prev.by_install || owner || "" };
         removed.set(rk(realm, key), rec);
         writes.push({ op: "removeBothFactions", ...rec });
         return;

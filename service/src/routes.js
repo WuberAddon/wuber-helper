@@ -307,8 +307,12 @@ export function createHandler({
         maxSendsPerDay: MAX_SENDS_PER_DAY,
         maxSeenPerDay: MAX_SEEN_PER_DAY,
       });
-      if (res.rateLimited) return jsonResponse(429, { ok: false, why: "rate_limit" });
-      if (res.dailyBudget) return jsonResponse(429, { ok: false, why: "daily_budget" });
+      if (res.rateLimited) {
+        return jsonResponse(429, res.offApplied ? { ok: false, why: "rate_limit", off_applied: true } : { ok: false, why: "rate_limit" });
+      }
+      if (res.dailyBudget) {
+        return jsonResponse(429, res.offApplied ? { ok: false, why: "daily_budget", off_applied: true } : { ok: false, why: "daily_budget" });
+      }
       return jsonResponse(200, res.takenOff.length > 0 ? { ok: true, taken_off: res.takenOff } : { ok: true });
     }
 

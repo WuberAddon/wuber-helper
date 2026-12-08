@@ -340,70 +340,51 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
   assert.equal(lists.get("EU-PvE\0H").ver, verBefore);
 });
 
-test("D1 removeBothFactions keeps real owner relistable on second takeoff and marks site_final only for other install", async () => {
-  const names = new Map();
-  const removed = new Map();
-  const db = {
-    prepare(sql) {
-      return {
-        bind(...args) {
-          const s = sql.replace(/\s+/g, " ").trim().toLowerCase();
-          return {
-            async first() {
-              if (s.startsWith("select added_by from names")) {
-                return names.get(`${args[0]}\0${args[1]}\0${args[2]}`) || null;
-              }
-              if (s.startsWith("select why, by_install from removed")) {
-                return removed.get(`${args[0]}\0${args[1]}`) || null;
-              }
-              return null;
-            },
-            async all() { return { results: [] }; },
-            async run() {
-              if (s.startsWith("delete from names")) {
-                const k = `${args[0]}\0${args[1]}\0${args[2]}`;
-                const had = names.delete(k);
-                return { success: true, meta: { changes: had ? 1 : 0 } };
-              }
-              if (s.startsWith("insert into lists")) return { success: true, meta: { changes: 1 } };
-              if (s.startsWith("insert into removed")) {
-                const [realm, key, at, byInstall] = args;
-                const rk = `${realm}\0${key}`;
-                const prev = removed.get(rk);
-                removed.set(rk, { realm, key, why: "site", at, by_install: byInstall || prev?.by_install || "" });
-                return { success: true, meta: { changes: 1 } };
-              }
-              if (s.startsWith("update removed set why = 'site_final'")) {
-                const [at, realm, key] = args;
-                removed.set(`${realm}\0${key}`, { realm, key, why: "site_final", at, by_install: "" });
-                return { success: true, meta: { changes: 1 } };
-              }
-              if (s.startsWith("update removed set why = 'site'")) {
-                const [at, byInstall, realm, key] = args;
-                removed.set(`${realm}\0${key}`, { realm, key, why: "site", at, by_install: byInstall });
-                return { success: true, meta: { changes: 1 } };
-              }
-              return { success: true, meta: { changes: 0 } };
-            },
-          };
-        },
-      };
-    },
-  };
+test("D1 removeBothFactions allows 2 relists and locks site_final on 3rd takeoff", async () => {
+  const db = createSqliteD1Db();
   const store = createD1Store(db);
 
-  // Owner h1 relisted -> second takeoff by owner returns to 'site' (not 'site_final')
-  removed.set("EU-PvE\0mia farwalker", { realm: "EU-PvE", key: "mia farwalker", why: "site_relisted", at: 100, by_install: "h1" });
-  names.set("EU-PvE\0H\0mia farwalker", { added_by: "h1" });
-  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 200 });
-  assert.equal(removed.get("EU-PvE\0mia farwalker").why, "site");
-  assert.equal(removed.get("EU-PvE\0mia farwalker").by_install, "h1");
+  // 1st list -> 1st takeoff -> site
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: 20430, addedBy: "h1",
+  });
+  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 100 });
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
 
-  // Different install h2 relisted -> second takeoff marks 'site_final'
-  removed.set("EU-PvE\0dan oakhollow", { realm: "EU-PvE", key: "dan oakhollow", why: "site_relisted", at: 100, by_install: "h1" });
-  names.set("EU-PvE\0H\0dan oakhollow", { added_by: "h2" });
-  await store.removeBothFactions({ realm: "EU-PvE", key: "dan oakhollow", why: "site", at: 200 });
-  assert.equal(removed.get("EU-PvE\0dan oakhollow").why, "site_final");
+  // 1st relist -> 2nd takeoff -> site_2
+  await store.applySend({
+    installHash: "h1",
+    today: 20430,
+    off: [],
+    chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
+    seen: [],
+  });
+  assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
+  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 200 });
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_2");
+
+  // 2nd relist -> 3rd takeoff -> site_final
+  await store.applySend({
+    installHash: "h1",
+    today: 20430,
+    off: [],
+    chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
+    seen: [],
+  });
+  assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
+  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 300 });
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_final");
+
+  // 4th attempt (3rd relist) refused and reported in takenOff
+  const res = await store.applySend({
+    installHash: "h1",
+    today: 20430,
+    off: [],
+    chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
+    seen: [],
+  });
+  assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), false);
+  assert.deepEqual(res.takenOff, [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }]);
 });
 
 function createSqliteD1Db() {
@@ -412,6 +393,11 @@ function createSqliteD1Db() {
   sqlite.exec(schema);
   return {
     sqlite,
+    async batch(stmts) {
+      const out = [];
+      for (const s of stmts) out.push(await s.all());
+      return out;
+    },
     prepare(sql) {
       const stmt = sqlite.prepare(sql);
       return {

@@ -43,7 +43,7 @@ test("item 4: checkSeenEntry caps place, future skew, and 30-day age window", ()
 
 test("item 5: normalizeAddressKey groups IPv6 /64, handles IPv4-mapped, and enforces per-address hourly send limit", async () => {
   assert.equal(MAX_SENDS_PER_ADDR_HOUR, 60);
-  assert.equal(MAX_DAILY_WRITES, 50000);
+  assert.equal(MAX_DAILY_WRITES, 30000);
 
   assert.equal(normalizeAddressKey(" 203.0.113.42 "), "203.0.113.42");
   assert.equal(normalizeAddressKey("2001:db8:abcd:12::1"), "2001:0db8:abcd:0012::/64");
@@ -161,7 +161,7 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
   // Taking off an unlisted name does not pollute removed
   assert.equal(await store.isRemoved("EU-PvE", "ghost nobody"), null);
 
-  // List Mia, take off once -> relist once by owner -> second takeoff returns to 'site' (NOT site_final) and owner can relist again
+  // List Mia, take off 1st time -> relist 1st time works -> take off 2nd time -> relist 2nd time works -> take off 3rd time -> site_final
   await handler(
     post("/v1/send", {
       v: 1,
@@ -170,12 +170,19 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
     }, { "cf-connecting-ip": "198.51.100.10" }),
   );
 
+  // 1st takeoff -> why = 'site'
   await handler(
     post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::2" }),
   );
   assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
 
-  // First relist by owner succeeds and sets why = 'site_relisted'
+  // Repeated takeoff while already off does NOT advance count
+  await handler(
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::3" }),
+  );
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
+
+  // 1st relist by owner succeeds
   const relist1 = await handler(
     post("/v1/send", {
       v: 1,
@@ -185,37 +192,14 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
   );
   assert.deepEqual(await relist1.json(), { ok: true });
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_relisted");
 
-  // Second takeoff when owner re-listed goes back to 'site' (not 'site_final')
+  // 2nd takeoff -> why = 'site_2'
   await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::3" }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::4" }),
   );
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_2");
 
-  // Real owner can relist again after second takeoff
-  const relistOwnerAgain = await handler(
-    post("/v1/send", {
-      v: 1,
-      install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
-    }, { "cf-connecting-ip": "198.51.100.10" }),
-  );
-  assert.deepEqual(await relistOwnerAgain.json(), { ok: true });
-  assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_relisted");
-
-  // Takeoff when a DIFFERENT install holds/re-listed the name upgrades to site_final
-  await store.removeBothFactions({
-    realm: "EU-PvE",
-    key: "mia farwalker",
-    why: "site",
-    at: 1765091401,
-    byInstall: "other-install-hash",
-  });
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_final");
-
-  // On site_final, send does NOT relist AND reports the name in taken_off so the owner's Helper shows it off
+  // 2nd relist by owner still succeeds
   const relist2 = await handler(
     post("/v1/send", {
       v: 1,
@@ -223,7 +207,24 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
       chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
     }, { "cf-connecting-ip": "198.51.100.10" }),
   );
-  assert.deepEqual(await relist2.json(), {
+  assert.deepEqual(await relist2.json(), { ok: true });
+  assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
+
+  // 3rd takeoff -> why = 'site_final' (for good, regardless of install)
+  await handler(
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::5" }),
+  );
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_final");
+
+  // 4th attempt (3rd relist) is refused AND reports Mia in taken_off
+  const relist3 = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+    }, { "cf-connecting-ip": "198.51.100.10" }),
+  );
+  assert.deepEqual(await relist3.json(), {
     ok: true,
     taken_off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
   });
@@ -235,8 +236,8 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
   );
   assert.equal(await store.isRemoved("EU-PvE", "mia farwalker"), null);
 
-  // IPv6 /64 shares takeoff limit (3 already used above from 2001:db8:1:2::/64)
-  for (let i = 4; i <= 20; i++) {
+  // IPv6 /64 shares takeoff limit (5 already used above from 2001:db8:1:2::/64)
+  for (let i = 6; i <= 20; i++) {
     const r = await handler(
       post("/v1/takeoff", { name: "Ghost Nobody", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": `2001:db8:1:2::${i}` }),
     );
@@ -272,7 +273,7 @@ test("fix round: daily row budget counts written rows, daily new-name budget cap
   );
   assert.equal(r1.status, 200);
 
-  // Over row budget: sending new char returns 429 daily_budget, but off entry is STILL processed
+  // Over row budget: sending new char returns 429 daily_budget with off_applied: true, and off entry IS processed
   const r2 = await handler(
     post("/v1/send", {
       v: 1,
@@ -282,6 +283,7 @@ test("fix round: daily row budget counts written rows, daily new-name budget cap
     }, { "cf-connecting-ip": "198.51.100.10" }),
   );
   assert.equal(r2.status, 429);
+  assert.deepEqual(await r2.json(), { ok: false, why: "daily_budget", off_applied: true });
   assert.equal(store.getName("EU-PvE", "H", "dan oakhollow"), null);
   assert.equal(store.getName("EU-PvE", "H", "new char"), null);
 

@@ -21,7 +21,7 @@ export function createD1Store(db) {
       chars,
       seen,
       maxChars = 50,
-      maxDailyWrites = 50000,
+      maxDailyWrites = 30000,
       maxDailyNewNames = 5000,
       maxNewNamesPerAddrDay = 100,
       maxSendsPerDay = 60,
@@ -121,7 +121,12 @@ export function createD1Store(db) {
           writeStmts.push(markDirtyStmt(rf.slice(0, sep), rf.slice(sep + 1)));
         }
         if (writeStmts.length > 0) await db.batch(writeStmts);
-        return { rateLimited: false, dailyBudget: chars.length > 0 || seen.length > 0 || off.length === 0, takenOff: [] };
+        return {
+          rateLimited: false,
+          dailyBudget: chars.length > 0 || seen.length > 0 || off.length === 0,
+          offApplied: off.length > 0,
+          takenOff: [],
+        };
       }
 
       const takenOff = [];
@@ -139,7 +144,7 @@ export function createD1Store(db) {
             }
             continue;
           }
-          if (rem.why === "site") {
+          if (rem.why === "site" || rem.why === "site_2") {
             if (!c.relist || rem.by_install !== installHash) {
               if (takenOff.length < maxChars) {
                 takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
@@ -147,10 +152,11 @@ export function createD1Store(db) {
               continue;
             }
             if (ownedCount >= maxChars) continue;
+            const nextWhy = rem.why === "site" ? "site_relisted_1" : "site_relisted_2";
             writeStmts.push(
-              q("UPDATE removed SET why = 'site_relisted' WHERE realm = ? AND key = ? AND why = 'site'", c.realm, c.key),
+              q("UPDATE removed SET why = ? WHERE realm = ? AND key = ? AND why = ?", nextWhy, c.realm, c.key, rem.why),
             );
-            rem.why = "site_relisted";
+            rem.why = nextWhy;
           }
         }
 
@@ -283,6 +289,7 @@ export function createD1Store(db) {
       return {
         rateLimited: addrNewLimitExceeded,
         dailyBudget: !addrNewLimitExceeded && newNameBudgetExceeded,
+        offApplied: off.length > 0,
         takenOff,
       };
     },
@@ -394,17 +401,17 @@ export function createD1Store(db) {
         ).run();
         return;
       }
-      if (prev?.why === "site_relisted") {
-        const isOtherInstall = Boolean(owner) && owner !== prev.by_install;
-        if (isOtherInstall) {
-          await q(
-            "UPDATE removed SET why = 'site_final', at = ?, by_install = '' WHERE realm = ? AND key = ?",
-            at, realm, key,
-          ).run();
-          return;
-        }
+      if (!deletedAny) return;
+      if (prev?.why === "site_relisted_2") {
         await q(
-          "UPDATE removed SET why = 'site', at = ?, by_install = ? WHERE realm = ? AND key = ?",
+          "UPDATE removed SET why = 'site_final', at = ?, by_install = '' WHERE realm = ? AND key = ?",
+          at, realm, key,
+        ).run();
+        return;
+      }
+      if (prev?.why === "site_relisted_1" || prev?.why === "site_relisted") {
+        await q(
+          "UPDATE removed SET why = 'site_2', at = ?, by_install = ? WHERE realm = ? AND key = ?",
           at, prev.by_install || owner || "", realm, key,
         ).run();
         return;
