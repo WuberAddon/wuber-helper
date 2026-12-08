@@ -239,7 +239,88 @@ public sealed class WindowTests
             engine.Settings.Characters.Add(new CharacterChoice { Name = "Hidden Bob", Realm = "EU-PvE", Faction = "H", Role = "d" });
             using var main = new MainWindow(engine, new FakeStartupRegistry());
             ShowOffScreen(main);
-            Assert.Contains("\"List me\" is off in Wuber", main.GetCharacterCheckBox("Hidden Bob")!.Text);
+            Assert.Equal("\"List me\" is off in Wuber", main.GetCharacterStatusText("Hidden Bob"));
+        });
+    }
+
+    private static void AssertNoControlsClipped(Control container)
+    {
+        foreach (Control c in container.Controls)
+        {
+            if (!c.Visible) continue;
+            Assert.True(c.Left >= 0 && c.Top >= 0, $"Control '{c.Name}'/'{c.Text}' starts outside parent ({c.Left},{c.Top})");
+            Assert.True(c.Right <= container.ClientSize.Width + 1, $"Control '{c.Name}'/'{c.Text}' right {c.Right} exceeds parent width {container.ClientSize.Width}");
+            Assert.True(c.Bottom <= container.ClientSize.Height + 1, $"Control '{c.Name}'/'{c.Text}' bottom {c.Bottom} exceeds parent height {container.ClientSize.Height}");
+
+            if (c is Label lbl && !string.IsNullOrEmpty(lbl.Text))
+            {
+                Assert.True(lbl.Width >= lbl.PreferredSize.Width, $"Label '{lbl.Text}' width {lbl.Width} < preferred {lbl.PreferredSize.Width}");
+            }
+            else if (c is Button btn && !string.IsNullOrEmpty(btn.Text))
+            {
+                Size measured = TextRenderer.MeasureText(btn.Text, btn.Font, Size.Empty, TextFormatFlags.NoPadding);
+                Assert.True(btn.ClientSize.Width >= measured.Width, $"Button '{btn.Text}' width {btn.ClientSize.Width} < measured {measured.Width}");
+            }
+            else if (c is CheckBox chk && !string.IsNullOrEmpty(chk.Text))
+            {
+                Assert.True(chk.Width >= chk.PreferredSize.Width, $"CheckBox '{chk.Text}' width {chk.Width} < preferred {chk.PreferredSize.Width}");
+            }
+
+            if (c.HasChildren) AssertNoControlsClipped(c);
+        }
+    }
+
+    [Fact]
+    public void FirstRunWindow_NoControlClippedAt100And150PercentScaling()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form100 = new FirstRunWindow(engine);
+            ShowOffScreen(form100);
+            Application.DoEvents();
+            AssertNoControlsClipped(form100);
+
+            using var form150 = new FirstRunWindow(engine);
+            form150.SuspendLayout();
+            form150.Font = new Font(form150.Font.FontFamily, form150.Font.Size * 1.5f, form150.Font.Style);
+            form150.Scale(new SizeF(1.5f, 1.5f));
+            form150.ResumeLayout(true);
+            ShowOffScreen(form150);
+            Application.DoEvents();
+            AssertNoControlsClipped(form150);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_NoControlClippedAt100And150PercentScaling()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = false, WasListed = false });
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Hidden Bob", Realm = "EU-PvE", Faction = "H", Role = "d" });
+            engine.MutableHeldLists[("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H", [
+                new("Mia Farwalker", "d", 1765091400, 3),
+                new("Dan Oakhollow", "r", 0, 0),
+                new("Zed Clicker", "c", 0, 0)
+            ]);
+            engine.MutableSendLog.Add($"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ}\t200\t{{\"chars\":[{{}}],\"seen\":[{{}}]}}");
+
+            using var form100 = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form100);
+            Application.DoEvents();
+            AssertNoControlsClipped(form100);
+
+            using var form150 = new MainWindow(engine, new FakeStartupRegistry());
+            form150.SuspendLayout();
+            form150.Font = new Font(form150.Font.FontFamily, form150.Font.Size * 1.5f, form150.Font.Style);
+            form150.Scale(new SizeF(1.5f, 1.5f));
+            form150.ResumeLayout(true);
+            ShowOffScreen(form150);
+            Application.DoEvents();
+            AssertNoControlsClipped(form150);
         });
     }
 }

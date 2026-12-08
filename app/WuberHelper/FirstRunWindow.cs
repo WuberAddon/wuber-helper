@@ -4,17 +4,17 @@ namespace WuberHelper;
 
 public sealed class FirstRunWindow : Form
 {
-    private sealed record CharRow(CharacterRecord Record, CheckBox Tick, ComboBox Faction, ComboBox Role);
+    private sealed record CharRow(CharacterRecord Record, DarkCheckBox Tick, DarkComboBox Faction, DarkComboBox Role);
 
     private readonly IHelperEngine _engine;
     private readonly Action? _onJoined;
     private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 6, 0, 0) };
-    private readonly Button _browseButton = new() { Text = "Show me your World of Warcraft folder", AutoSize = true, Margin = new Padding(0, 8, 0, 0) };
-    private readonly TableLayoutPanel _rowsPanel = new() { AutoSize = true, ColumnCount = 4, Margin = new Padding(0) };
+    private readonly Button _browseButton = new() { Text = "Show me your World of Warcraft folder", Margin = new Padding(0, 8, 0, 0) };
+    private readonly TableLayoutPanel _rowsPanel = new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 4, Margin = new Padding(0) };
     private readonly List<CharRow> _rows = new();
-    private readonly Dictionary<string, CheckBox> _boxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DarkCheckBox> _boxes = new(StringComparer.OrdinalIgnoreCase);
 
-    public Button joinButton { get; } = new() { Name = "joinButton", Text = "Join the Wuber list", AutoSize = true, Height = 36, Margin = new Padding(0, 4, 0, 0) };
+    public Button joinButton { get; } = new() { Name = "joinButton", Text = "Join the Wuber list", Margin = new Padding(0, 4, 0, 0) };
 
     public FirstRunWindow(IHelperEngine engine, Action? onJoined = null)
     {
@@ -26,10 +26,10 @@ public sealed class FirstRunWindow : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
-        Padding = new Padding(18);
+        Padding = new Padding(20);
 
-        WuberTheme.StyleGhostButton(_browseButton);
-        WuberTheme.StyleGoldButton(joinButton);
+        WuberTheme.StyleGhostButton(_browseButton, 34);
+        WuberTheme.StyleGoldButton(joinButton, 36);
         _browseButton.Click += (_, _) => PickFolder();
         joinButton.Click += async (_, _) => await JoinAsync();
 
@@ -39,20 +39,26 @@ public sealed class FirstRunWindow : Form
             new Label { Text = "Join the Wuber list", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text },
             _gameLabel, _browseButton
         ]);
-        var heroGrid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0) };
+        var heroGrid = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+        heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         heroGrid.Controls.Add(heroLeft, 0, 0);
         heroGrid.Controls.Add(new PortalControl(crestMode: true) { Margin = new Padding(12, 0, 0, 0) }, 1, 0);
 
-        var heroCard = new CardPanel(WuberTheme.HeaderBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12), MinimumSize = new Size(575, 0) };
+        var heroCard = new CardPanel(WuberTheme.HeaderBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
         heroCard.Controls.Add(heroGrid);
 
-        var tableCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 10), MinimumSize = new Size(575, 0) };
+        var tableCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
         tableCard.Controls.Add(_rowsPanel);
 
-        var note = new Label { Text = "Listed riders are found first when a driver opens.", AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 2, 0, 10) };
+        var note = new Label { Text = "Listed riders are found first when a driver opens.", AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 12) };
 
-        var root = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
-        root.Controls.AddRange([heroCard, tableCard, note, joinButton]);
+        var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.Controls.Add(heroCard, 0, 0);
+        root.Controls.Add(tableCard, 0, 1);
+        root.Controls.Add(note, 0, 2);
+        root.Controls.Add(joinButton, 0, 3);
         Controls.Add(root);
         Populate();
     }
@@ -83,7 +89,7 @@ public sealed class FirstRunWindow : Form
             _rowsPanel.Controls.Add(new Label
             {
                 Text = headers[c], AutoSize = true, Font = WuberTheme.EyebrowFont, ForeColor = WuberTheme.Dim,
-                Margin = new Padding(0, 0, 14, 8)
+                Margin = new Padding(0, 0, c == headers.Length - 1 ? 0 : 14, 8)
             }, c, 0);
         }
 
@@ -91,33 +97,28 @@ public sealed class FirstRunWindow : Form
         foreach (CharacterRecord ch in _engine.ReadSnapshots().SelectMany(s => s.Characters))
         {
             bool supportedRealm = ListRules.IsValidRealmType(ch.RealmType);
-            var cb = new CheckBox
+            var cb = new DarkCheckBox
             {
                 Text = ch.ListMe ? ch.Name : $"{ch.Name} (\"List me\" is off in Wuber)",
-                AutoSize = true,
-                ForeColor = ch.ListMe ? WuberTheme.Text : WuberTheme.Dim,
                 Enabled = ch.ListMe && supportedRealm,
                 Checked = ch.ListMe && supportedRealm && ch.WasDriver,
                 Margin = new Padding(0, 4, 14, 4)
             };
-            var realmLbl = new Label
-            {
-                Text = supportedRealm ? ch.RealmType : "Not listed yet on this realm type",
-                AutoSize = true, Font = WuberTheme.MonoFont, ForeColor = WuberTheme.Muted,
-                Margin = new Padding(0, 6, 14, 4)
-            };
-            var fac = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 96, Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 12, 4) };
-            WuberTheme.StyleCombo(fac);
+            Control realmCtrl = WuberTheme.CreateTag(
+                supportedRealm ? ch.RealmType : "Not listed yet on this realm type",
+                WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
+            realmCtrl.Margin = new Padding(0, 4, 14, 4);
+
+            var fac = new DarkComboBox { Width = 96, Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 12, 4) };
             fac.Items.AddRange(["Horde", "Alliance"]);
             fac.SelectedIndex = 0;
 
-            var role = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 96, Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 0, 4) };
-            WuberTheme.StyleCombo(role);
+            var role = new DarkComboBox { Width = 96, Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 0, 4) };
             role.Items.AddRange(["Driver", "Rider", "Clicker"]);
             role.SelectedIndex = ch.WasDriver ? 0 : 1;
 
             _rowsPanel.Controls.Add(cb, 0, rowIdx);
-            _rowsPanel.Controls.Add(realmLbl, 1, rowIdx);
+            _rowsPanel.Controls.Add(realmCtrl, 1, rowIdx);
             _rowsPanel.Controls.Add(fac, 2, rowIdx);
             _rowsPanel.Controls.Add(role, 3, rowIdx);
             _rows.Add(new CharRow(ch, cb, fac, role));

@@ -21,7 +21,7 @@ internal static class WuberTheme
     public static readonly Color GoldInk = ColorTranslator.FromHtml("#17120A");
     public static readonly Color Text = ColorTranslator.FromHtml("#ECEBF3");
     public static readonly Color Muted = ColorTranslator.FromHtml("#A7A4BA");
-    public static readonly Color Dim = ColorTranslator.FromHtml("#8B88A0");
+    public static readonly Color Dim = ColorTranslator.FromHtml("#9E9BB2");
 
     public static readonly Font UiFont = new("Segoe UI", 9.5f, FontStyle.Regular);
     public static readonly Font UiBold = new("Segoe UI", 9.5f, FontStyle.Bold);
@@ -65,49 +65,40 @@ internal static class WuberTheme
         return s is not null ? new Icon(s) : null;
     }
 
-    public static void StyleGoldButton(Button b)
+    public static void StyleGoldButton(Button b, int height = 34)
     {
         b.FlatStyle = FlatStyle.Flat;
         b.BackColor = Gold;
         b.ForeColor = GoldInk;
         b.Font = UiBold;
         b.Cursor = Cursors.Hand;
-        b.Padding = new Padding(10, 3, 10, 3);
         b.FlatAppearance.BorderSize = 1;
         b.FlatAppearance.BorderColor = GoldLip;
         b.FlatAppearance.MouseOverBackColor = GoldHover;
+        SizeButton(b, height);
     }
 
-    public static void StyleGhostButton(Button b)
+    public static void StyleGhostButton(Button b, int height = 34)
     {
         b.FlatStyle = FlatStyle.Flat;
         b.BackColor = PanelBg;
         b.ForeColor = Text;
         b.Font = UiBold;
         b.Cursor = Cursors.Hand;
-        b.Padding = new Padding(8, 3, 8, 3);
         b.FlatAppearance.BorderSize = 1;
         b.FlatAppearance.BorderColor = IronHi;
         b.FlatAppearance.MouseOverBackColor = Panel2Bg;
+        SizeButton(b, height);
     }
 
-    public static void StyleCombo(ComboBox cb)
+    public static void SizeButton(Button b, int height = 34)
     {
-        cb.FlatStyle = FlatStyle.Flat;
-        cb.BackColor = InputBg;
-        cb.ForeColor = Text;
-        cb.DrawMode = DrawMode.OwnerDrawFixed;
-        cb.DrawItem += (_, e) =>
-        {
-            if (e.Index < 0) return;
-            bool selected = (e.State & DrawItemState.Selected) != 0;
-            Color bg = !cb.Enabled ? PanelBg : (selected ? Panel2Bg : InputBg);
-            Color fg = !cb.Enabled ? Dim : (selected ? Gold : Text);
-            using var b = new SolidBrush(bg);
-            e.Graphics.FillRectangle(b, e.Bounds);
-            TextRenderer.DrawText(e.Graphics, cb.Items[e.Index]?.ToString() ?? string.Empty, cb.Font, e.Bounds, fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
-        };
+        b.AutoSize = false;
+        int w = TextRenderer.MeasureText(b.Text, b.Font).Width + 28;
+        b.Size = new Size(w, height);
     }
+
+    public static TagLabel CreateTag(string text, Color bg, Color fg, Color border) => new(text, bg, fg, border);
 
     public static Label Eyebrow(string text) => new()
     {
@@ -119,7 +110,122 @@ internal static class WuberTheme
     };
 }
 
-internal sealed class CardPanel : FlowLayoutPanel
+internal sealed class DarkCheckBox : CheckBox
+{
+    private const int BoxSize = 15;
+    private const int Gap = 8;
+
+    public DarkCheckBox()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        AutoSize = true;
+        Cursor = Cursors.Hand;
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        Size textSz = string.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+        int w = BoxSize + (string.IsNullOrEmpty(Text) ? 0 : Gap + textSz.Width) + 4;
+        int h = Math.Max(BoxSize + 4, textSz.Height + 4);
+        return new Size(w, h);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color bg = Parent?.BackColor ?? WuberTheme.PanelBg;
+        g.Clear(bg);
+
+        int y = (Height - BoxSize) / 2;
+        var rect = new Rectangle(1, y, BoxSize - 1, BoxSize - 1);
+
+        Color fill = !Enabled ? ColorTranslator.FromHtml("#12121D") : (Checked ? WuberTheme.Gold : WuberTheme.InputBg);
+        Color border = !Enabled ? WuberTheme.Iron : (Checked ? WuberTheme.Gold : WuberTheme.IronHi);
+        using (var br = new SolidBrush(fill)) g.FillRectangle(br, rect);
+        using (var pen = new Pen(border, 1f)) g.DrawRectangle(pen, rect);
+
+        if (Checked)
+        {
+            using var ck = new Pen(Enabled ? WuberTheme.GoldInk : WuberTheme.Dim, 2f);
+            g.DrawLines(ck, [new Point(4, y + 7), new Point(7, y + 10), new Point(12, y + 4)]);
+        }
+
+        if (!string.IsNullOrEmpty(Text))
+        {
+            Rectangle tr = new(BoxSize + Gap, 0, Math.Max(1, Width - BoxSize - Gap), Height);
+            TextRenderer.DrawText(g, Text, Font, tr, Enabled ? WuberTheme.Text : WuberTheme.Dim,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        }
+    }
+}
+
+internal sealed class DarkComboBox : ComboBox
+{
+    public DarkComboBox()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        FlatStyle = FlatStyle.Flat;
+        BackColor = WuberTheme.InputBg;
+        ForeColor = WuberTheme.Text;
+        ItemHeight = 20;
+    }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        if (e.Index < 0) return;
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        Color bg = !Enabled ? WuberTheme.PanelBg : (selected ? WuberTheme.Panel2Bg : WuberTheme.InputBg);
+        Color fg = !Enabled ? WuberTheme.Dim : (selected ? WuberTheme.Gold : WuberTheme.Text);
+        using var br = new SolidBrush(bg);
+        e.Graphics.FillRectangle(br, e.Bounds);
+        TextRenderer.DrawText(e.Graphics, Items[e.Index]?.ToString() ?? string.Empty, Font, e.Bounds, fg,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg is not (0x000F or 0x0317 or 0x0318)) return; // WM_PAINT, WM_PRINT, WM_PRINTCLIENT
+        using Graphics g = m.WParam != IntPtr.Zero ? Graphics.FromHdc(m.WParam) : Graphics.FromHwnd(Handle);
+        Color bg = Enabled ? WuberTheme.InputBg : ColorTranslator.FromHtml("#12121D");
+        Color border = Enabled ? WuberTheme.IronHi : WuberTheme.Iron;
+        Rectangle arrowRect = new(Width - 19, 1, 18, Height - 2);
+        using (var br = new SolidBrush(bg)) g.FillRectangle(br, arrowRect);
+        using (var pen = new Pen(border, 1f)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        int ax = Width - 12, ay = Height / 2 - 2;
+        using var chev = new Pen(Enabled ? WuberTheme.Muted : WuberTheme.Dim, 1.5f);
+        g.DrawLines(chev, [new Point(ax, ay), new Point(ax + 3, ay + 3), new Point(ax + 6, ay)]);
+    }
+}
+
+internal sealed class TagLabel : Label
+{
+    private readonly Color _border;
+
+    public TagLabel(string text, Color bg, Color fg, Color border)
+    {
+        _border = border;
+        Text = text;
+        BackColor = bg;
+        ForeColor = fg;
+        Font = WuberTheme.EyebrowFont;
+        AutoSize = true;
+        UseMnemonic = false;
+        Padding = new Padding(6, 3, 6, 3);
+        Margin = new Padding(0, 2, 0, 2);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var pen = new Pen(_border, 1f);
+        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+    }
+}
+
+internal sealed class CardPanel : Panel
 {
     private readonly Color _topAccent;
 
@@ -127,11 +233,10 @@ internal sealed class CardPanel : FlowLayoutPanel
     {
         _topAccent = topAccent;
         BackColor = bg;
-        FlowDirection = FlowDirection.TopDown;
-        WrapContents = false;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(14, 12, 14, 12);
+        Padding = new Padding(16, 14, 16, 14);
+        Dock = DockStyle.Fill;
         DoubleBuffered = true;
         Resize += (_, _) => Invalidate();
     }
