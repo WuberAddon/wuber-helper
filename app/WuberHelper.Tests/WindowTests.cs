@@ -911,4 +911,127 @@ public sealed class WindowTests
             if (File.Exists(logPath)) File.Delete(logPath);
         }
     }
+
+    [Fact]
+    public void PortalControl_CountBadge_FitsInsideCircleForAllCounts()
+    {
+        Assert.Equal("0", PortalControl.FormatBadgeCount(0));
+        Assert.Equal("7", PortalControl.FormatBadgeCount(7));
+        Assert.Equal("99", PortalControl.FormatBadgeCount(99));
+        Assert.Equal("1.2k", PortalControl.FormatBadgeCount(1234));
+
+        foreach (int size in new[] { 96, 144 })
+        {
+            foreach (int count in new[] { 0, 7, 99, 1234 })
+            {
+                string countText = PortalControl.FormatBadgeCount(count);
+                PortalControl.BadgeLayout layout = PortalControl.ComputeBadgeLayout(size, size, countText, WuberTheme.HeadingFont.FontFamily);
+                float cx = layout.Plate.X + layout.Plate.Width / 2f;
+                float cy = layout.Plate.Y + layout.Plate.Height / 2f;
+                float r = layout.Plate.Width / 2f;
+
+                Assert.False(layout.NumberRect.IntersectsWith(layout.LabelRect), $"NumberRect and LabelRect overlap for count {count} at size {size}.");
+                foreach (Rectangle rect in new[] { layout.NumberRect, layout.LabelRect })
+                {
+                    Point[] corners =
+                    [
+                        new Point(rect.Left, rect.Top),
+                        new Point(rect.Right, rect.Top),
+                        new Point(rect.Left, rect.Bottom),
+                        new Point(rect.Right, rect.Bottom)
+                    ];
+                    foreach (Point p in corners)
+                    {
+                        float dx = p.X - cx, dy = p.Y - cy;
+                        Assert.True(dx * dx + dy * dy <= r * r + 0.5f,
+                            $"Corner ({p.X},{p.Y}) spilled outside plate circle (cx={cx}, cy={cy}, r={r}) for count={count}, size={size}.");
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void MainWindow_ColumnsAlignWithHeaders_StatusTagsEqualWidth_CardsAndLogoAligned()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            var snapChars = new List<CharacterRecord>();
+            for (int i = 1; i <= 7; i++)
+            {
+                string name = $"Testchar {(char)('A' + i - 1)}";
+                bool listMe = i <= 6;
+                bool wasDriver = i == 1;
+                snapChars.Add(new CharacterRecord(name, "EU-PvE", listMe, wasDriver));
+                settings.Characters.Add(new CharacterChoice
+                {
+                    Name = name,
+                    Realm = "EU-PvE",
+                    Faction = i % 2 == 0 ? "A" : "H",
+                    Role = wasDriver ? "d" : "r",
+                    Ticked = i <= 5 && listMe,
+                    WasListed = i <= 4 && listMe
+                });
+            }
+
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var engine = new FakeEngine(settings, game, [new AccountSnapshot("ACC1", "EU-PvE", snapChars, Array.Empty<DriverSighting>())]);
+            engine.MutableHeldLists[("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H", [new ListEntry("Testchar A", "d", 1765091400, 3)]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            TableLayoutPanel charsTable = form.Controls.Find("charsTable", true).OfType<TableLayoutPanel>().Single();
+            Assert.Equal(8, charsTable.RowCount); // 1 header + 7 rows
+            int[] headerLefts = new int[5];
+            for (int c = 0; c < 5; c++)
+            {
+                Control hdr = charsTable.GetControlFromPosition(c, 0)!;
+                headerLefts[c] = hdr.Left;
+            }
+            for (int r = 1; r < 8; r++)
+            {
+                for (int c = 0; c < 5; c++)
+                {
+                    Control cell = charsTable.GetControlFromPosition(c, r)!;
+                    Assert.Equal(headerLefts[c], cell.Left);
+                }
+            }
+
+            var statusTags = form.Controls.OfType<Control>()
+                .SelectMany(c => GetAllControls(form))
+                .Where(c => c.Name.StartsWith("statusTag_", StringComparison.Ordinal))
+                .Distinct()
+                .ToList();
+            Assert.Equal(7, statusTags.Count);
+            int expectedStatusW = statusTags[0].Width;
+            Assert.True(expectedStatusW >= TextRenderer.MeasureText("Not on the list", WuberTheme.EyebrowFont).Width);
+            Assert.All(statusTags, t => Assert.Equal(expectedStatusW, t.Width));
+
+            var cards = GetAllControls(form).OfType<CardPanel>().ToList();
+            Assert.Equal(3, cards.Count);
+            Assert.All(cards, card => Assert.Equal(cards[0].Left, card.Left));
+            Assert.All(cards, card => Assert.Equal(cards[0].Padding, card.Padding));
+
+            PictureBox logo = GetAllControls(form).OfType<PictureBox>().Single(p => p.Name == "headerLogo");
+            Assert.True(logo.Height >= 50);
+            Assert.Equal(cards[0].PointToScreen(Point.Empty).X, logo.PointToScreen(Point.Empty).X);
+
+            Label sentLbl = GetAllControls(form).OfType<Label>().Single(l => l.Name == "sentSummaryLabel");
+            Assert.Equal(sentLbl.PointToScreen(Point.Empty).X, form.seeSentButton.PointToScreen(Point.Empty).X);
+            Assert.Equal(cards[0].PointToScreen(new Point(cards[0].Width, 0)).X,
+                form.websiteButton.PointToScreen(new Point(form.websiteButton.Width, 0)).X);
+        });
+    }
+
+    private static IEnumerable<Control> GetAllControls(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            yield return c;
+            foreach (Control child in GetAllControls(c)) yield return child;
+        }
+    }
 }
