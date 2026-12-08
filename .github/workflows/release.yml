@@ -72,10 +72,17 @@ jobs:
         run: |
           $zipPath = "release-out/WuberHelper-$($env:VERSION).zip"
           $shaPath = "$zipPath.sha256"
+          $notes = (Get-Content -Raw -Encoding utf8 "app/RELEASE-NOTES.md").Replace("{{VERSION}}", $env:VERSION)
+          if ($notes.Contains("{{")) {
+            throw "Unfilled template placeholder remaining in release notes."
+          }
+          $notesPath = "release-out/release-notes.md"
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText($notesPath, $notes, $utf8NoBom)
           gh release create $env:GITHUB_REF_NAME $zipPath $shaPath `
             --draft `
             --title "Wuber Helper $($env:VERSION)" `
-            --notes-file app/DOWNLOAD.md
+            --notes-file $notesPath
 
   msix:
     needs: release
