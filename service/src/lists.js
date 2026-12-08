@@ -50,7 +50,7 @@ export function createD1ListStore(db) {
   return {
     async getDirtyLists() {
       const res = await q(
-        `SELECT realm, faction FROM lists WHERE realm IN (${REALM_PLACEHOLDERS}) AND dirty = 1`,
+        `SELECT realm, faction, ver FROM lists WHERE realm IN (${REALM_PLACEHOLDERS}) AND dirty = 1`,
         ...REALMS,
       ).all();
       return res?.results || [];
@@ -63,14 +63,16 @@ export function createD1ListStore(db) {
       ).all();
       return res?.results || [];
     },
-    async saveList(realm, faction, body, made) {
+    async saveList(realm, faction, body, made, expectedVer) {
       await q(
-        "INSERT INTO lists (realm, faction, body, made, dirty) VALUES (?, ?, ?, ?, 0) " +
-          "ON CONFLICT(realm, faction) DO UPDATE SET body = excluded.body, made = excluded.made, dirty = 0",
+        "INSERT INTO lists (realm, faction, body, made, dirty, ver) VALUES (?, ?, ?, ?, 0, 0) " +
+          "ON CONFLICT(realm, faction) DO UPDATE SET body = excluded.body, made = excluded.made, " +
+          "dirty = CASE WHEN lists.ver = ? THEN 0 ELSE lists.dirty END",
         realm,
         faction,
         body,
         made,
+        expectedVer,
       ).run();
     },
     async getList(realm, faction) {
@@ -85,11 +87,11 @@ export async function rebuildDirtyLists({ listStore, nowSec, maxPerRun = 16 }) {
   const dirty = await listStore.getDirtyLists();
   const batch = dirty.slice(0, maxPerRun);
   const rebuilt = [];
-  for (const { realm, faction } of batch) {
+  for (const { realm, faction, ver } of batch) {
     if (!checkRealm(realm) || !checkFaction(faction)) continue;
     const rows = await listStore.getNamesForList(realm, faction);
     const body = buildListPayload(realm, faction, rows, nowSec);
-    await listStore.saveList(realm, faction, body, nowSec);
+    await listStore.saveList(realm, faction, body, nowSec, ver);
     rebuilt.push({ realm, faction });
   }
   return rebuilt;

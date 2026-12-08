@@ -15,8 +15,9 @@ export function createFakeStore() {
 
   function markDirty(realm, faction) {
     const key = pk(realm, faction);
-    const cur = lists.get(key) || { realm, faction, body: "", made: 0, dirty: 1 };
+    const cur = lists.get(key) || { realm, faction, body: "", made: 0, dirty: 1, ver: 0 };
     cur.dirty = 1;
+    cur.ver += 1;
     lists.set(key, cur);
   }
 
@@ -169,6 +170,40 @@ export function createFakeStore() {
     clearDirty(realm, faction) {
       const rec = lists.get(pk(realm, faction));
       if (rec) rec.dirty = 0;
+    },
+    markDirty(realm, faction) {
+      markDirty(realm, faction);
+    },
+    async getDirtyLists() {
+      const out = [];
+      for (const cur of lists.values()) {
+        if (cur.dirty === 1) out.push({ realm: cur.realm, faction: cur.faction, ver: cur.ver });
+      }
+      return out;
+    },
+    async getNamesForList(realm, faction) {
+      const out = [];
+      for (const row of names.values()) {
+        if (row.realm === realm && row.faction === faction) out.push(row);
+      }
+      return out;
+    },
+    async saveList(realm, faction, body, made, expectedVer) {
+      const key = pk(realm, faction);
+      const cur = lists.get(key);
+      const stillSameVer = !cur || expectedVer === undefined || cur.ver === expectedVer;
+      lists.set(key, {
+        realm,
+        faction,
+        body,
+        made,
+        dirty: stillSameVer ? 0 : cur.dirty,
+        ver: cur?.ver || 0,
+      });
+    },
+    async getList(realm, faction) {
+      const cur = lists.get(pk(realm, faction));
+      return cur ? { body: cur.body, made: cur.made } : null;
     },
     countNamesSync() {
       return names.size;

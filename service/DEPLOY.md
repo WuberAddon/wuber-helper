@@ -21,8 +21,9 @@ Run these commands from the `service/` folder. Secrets belong only in Worker sec
    npx wrangler secret put INSTALL_SALT
    ```
    Use a random string of at least 16 characters for `INSTALL_SALT`.
-5. Deploy the Worker:
+5. Deploy the Worker (this also attaches the custom domain `helper.wuber.io`):
    ```sh
    npx wrangler deploy
    ```
-6. Share only the resulting `workers.dev` address.
+6. In the Cloudflare dashboard, open **Workers & Pages**, select `wuber-helper`, open **Settings** -> **Domains**, and check that `helper.wuber.io` is listed (add it there if it is not).
+7. Open `https://helper.wuber.io/v1/list/EU-PvE/H.json`: it must show `{"v":1,...,"names":[]}`. Then report `live`.

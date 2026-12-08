@@ -112,7 +112,7 @@ function createInMemoryNameBacking() {
       async getDirtyLists() {
         const out = [];
         for (const cur of lists.values()) {
-          if (cur.dirty === 1) out.push({ realm: cur.realm, faction: cur.faction });
+          if (cur.dirty === 1) out.push({ realm: cur.realm, faction: cur.faction, ver: cur.ver || 0 });
         }
         return out;
       },
@@ -123,8 +123,17 @@ function createInMemoryNameBacking() {
         }
         return out;
       },
-      async saveList(realm, faction, body, made) {
-        lists.set(pk(realm, faction), { realm, faction, body, made, dirty: 0 });
+      async saveList(realm, faction, body, made, expectedVer) {
+        const cur = lists.get(pk(realm, faction));
+        const stillSameVer = !cur || expectedVer === undefined || (cur.ver || 0) === expectedVer;
+        lists.set(pk(realm, faction), {
+          realm,
+          faction,
+          body,
+          made,
+          dirty: stillSameVer ? 0 : cur.dirty,
+          ver: cur?.ver || 0,
+        });
       },
       async getList(realm, faction) {
         const cur = lists.get(pk(realm, faction));
@@ -259,36 +268,42 @@ test("buildAllLists builds all 16 lists from 5,000 fake names in under 5 ms", ()
   assert.ok(elapsedMs < 5, `buildAllLists took ${elapsedMs.toFixed(2)} ms (budget < 5 ms)`);
 });
 
-test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list, and 404s unknown", async () => {
+test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list for all 16 pairs, and 404s unknown", async () => {
   const backing = createInMemoryNameBacking();
   const body = buildListPayload("EU-PvE", "H", [{ name: "Mia Farwalker", role: "d", last_open: 1765091400, place: 3 }], 1765093320);
   backing.setClean("EU-PvE", "H", body, 1765093320);
 
   const handler = createListHandler({ listStore: backing.listStore });
 
-  const hit = await handler(new Request("https://example.workers.dev/v1/list/EU-PvE/H.json"));
+  const hit = await handler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"));
   assert.equal(hit.status, 200);
   assert.equal(hit.headers.get("content-type"), "application/json");
   assert.equal(hit.headers.get("cache-control"), "public, max-age=300");
   assert.equal(await hit.text(), body);
 
-  const empty = await handler(new Request("https://example.workers.dev/v1/list/EU-PvE/A.json"));
-  assert.equal(empty.status, 200);
-  assert.equal(empty.headers.get("cache-control"), "public, max-age=300");
-  assert.deepEqual(await empty.json(), { v: 1, made: 0, realm: "EU-PvE", faction: "A", names: [] });
+  for (const realm of REALMS) {
+    for (const faction of FACTIONS) {
+      if (realm === "EU-PvE" && faction === "H") continue;
+      const empty = await handler(new Request(`https://helper.wuber.io/v1/list/${realm}/${faction}.json`));
+      assert.equal(empty.status, 200, `expected 200 for ${realm}/${faction}`);
+      assert.equal(empty.headers.get("cache-control"), "public, max-age=300");
+      assert.deepEqual(await empty.json(), { v: 1, made: 0, realm, faction, names: [] });
+    }
+  }
 
   for (const badUrl of [
-    "https://example.workers.dev/v1/list/EU-RPPvP/H.json",
-    "https://example.workers.dev/v1/list/Mars/H.json",
-    "https://example.workers.dev/v1/list/EU-PvE/N.json",
-    "https://example.workers.dev/v1/list/EU-PvE/H",
-    "https://example.workers.dev/v1/other",
+    "https://helper.wuber.io/v1/list/EU-RPPvP/H.json",
+    "https://helper.wuber.io/v1/list/EU-PvE/X.json",
+    "https://helper.wuber.io/v1/list/Mars/H.json",
+    "https://helper.wuber.io/v1/list/EU-PvE/N.json",
+    "https://helper.wuber.io/v1/list/EU-PvE/H",
+    "https://helper.wuber.io/v1/other",
   ]) {
     const res = await handler(new Request(badUrl));
     assert.equal(res.status, 404, `expected 404 for ${badUrl}`);
   }
 
-  const postRes = await handler(new Request("https://example.workers.dev/v1/list/EU-PvE/H.json", { method: "POST" }));
+  const postRes = await handler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json", { method: "POST" }));
   assert.equal(postRes.status, 404);
 });
 
@@ -318,10 +333,12 @@ test("D1 list store queries every table by primary key or index", async () => {
   const listStore = createD1ListStore(db);
   await listStore.getDirtyLists();
   await listStore.getNamesForList("EU-PvE", "H");
-  await listStore.saveList("EU-PvE", "H", "{}", 1765093320);
+  await listStore.saveList("EU-PvE", "H", "{}", 1765093320, 1);
   await listStore.getList("EU-PvE", "H");
 
   assert.equal(queries.length, 4);
+  const saveSql = queries[2].sql.replace(/\s+/g, " ").trim().toLowerCase();
+  assert.ok(saveSql.includes("lists.ver = ?"), `saveList missing ver check: ${queries[2].sql}`);
   for (const { sql } of queries) {
     const s = sql.replace(/\s+/g, " ").trim().toLowerCase();
     if (s.includes("from names")) {
@@ -362,15 +379,15 @@ test("worker fetch and scheduled wire GET /v1/list, POST writes, and cron drop+r
 
   const env = { DB: db, INSTALL_SALT: "0123456789abcdef" };
 
-  const getRes = await worker.fetch(new Request("https://example.workers.dev/v1/list/EU-PvE/H.json"), env);
+  const getRes = await worker.fetch(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"), env);
   assert.equal(getRes.status, 200);
   assert.equal(getRes.headers.get("cache-control"), "public, max-age=300");
 
-  const badGet = await worker.fetch(new Request("https://example.workers.dev/v1/list/EU-RPPvP/H.json"), env);
+  const badGet = await worker.fetch(new Request("https://helper.wuber.io/v1/list/EU-RPPvP/H.json"), env);
   assert.equal(badGet.status, 404);
 
   const badPost = await worker.fetch(
-    new Request("https://example.workers.dev/v1/forget", { method: "POST", body: "{}" }),
+    new Request("https://helper.wuber.io/v1/forget", { method: "POST", body: "{}" }),
     env,
   );
   assert.equal(badPost.status, 400);
@@ -378,4 +395,42 @@ test("worker fetch and scheduled wire GET /v1/list, POST writes, and cron drop+r
   await worker.scheduled({}, env);
   assert.ok(queries.some((q) => q.sql.includes("DELETE FROM names WHERE confirmed_day < ?")));
   assert.ok(queries.some((q) => q.sql.includes("FROM lists WHERE realm IN")));
+});
+
+test("rebuildDirtyLists leaves list dirty if modified mid-build, and clears dirty without race", async () => {
+  const store = createFakeStore();
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker",
+    role: "d", confirmedDay: 20430, addedBy: "h1",
+  });
+
+  // With race: getNamesForList triggers a new write while the build is in flight
+  let raceInjected = false;
+  const racingListStore = {
+    getDirtyLists: () => store.getDirtyLists(),
+    async getNamesForList(realm, faction) {
+      const rows = await store.getNamesForList(realm, faction);
+      if (!raceInjected) {
+        raceInjected = true;
+        await store.upsertName({
+          realm: "EU-PvE", faction: "H", key: "tia stonepath", name: "Tia Stonepath",
+          role: "d", confirmedDay: 20430, addedBy: "h2",
+        });
+      }
+      return rows;
+    },
+    saveList: (realm, faction, body, made, expectedVer) => store.saveList(realm, faction, body, made, expectedVer),
+    getList: (realm, faction) => store.getList(realm, faction),
+  };
+
+  await rebuildDirtyLists({ listStore: racingListStore, nowSec: 1765093320 });
+  assert.equal(store.isDirty("EU-PvE", "H"), true);
+  const firstBody = JSON.parse((await store.getList("EU-PvE", "H")).body);
+  assert.deepEqual(firstBody.names.map((n) => n[0]), ["Mia Farwalker"]);
+
+  // Without race: next rebuild clears dirty and includes Tia Stonepath
+  await rebuildDirtyLists({ listStore: store, nowSec: 1765093400 });
+  assert.equal(store.isDirty("EU-PvE", "H"), false);
+  const secondBody = JSON.parse((await store.getList("EU-PvE", "H")).body);
+  assert.deepEqual(secondBody.names.map((n) => n[0]), ["Mia Farwalker", "Tia Stonepath"]);
 });
