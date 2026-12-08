@@ -5,6 +5,8 @@ namespace WuberHelper.Core;
 
 public sealed record TakenOffEntry(string Name, string Realm, string Faction);
 
+public sealed record ListFetchResult(int StatusCode, RealmList? List);
+
 public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null)
 {
     public IReadOnlyList<TakenOffEntry> TakenOff { get; init; } = TakenOff ?? Array.Empty<TakenOffEntry>();
@@ -55,16 +57,21 @@ public sealed class ListClient : IDisposable
         catch (JsonException) { return null; }
     }
 
-    public async Task<RealmList?> FetchListAsync(string realm, string faction, CancellationToken ct = default)
+    public async Task<ListFetchResult> FetchListResultAsync(string realm, string faction, CancellationToken ct = default)
     {
-        if (!ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) return null;
+        if (!ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) return new ListFetchResult(0, null);
         try
         {
             using HttpResponseMessage res = await _http.GetAsync($"{_endpoints.Lists.TrimEnd('/')}/{realm}/{faction}.json", ct);
-            return res.IsSuccessStatusCode ? ParseAndValidateList(await res.Content.ReadAsStringAsync(ct), realm, faction) : null;
+            int code = (int)res.StatusCode;
+            RealmList? list = res.IsSuccessStatusCode ? ParseAndValidateList(await res.Content.ReadAsStringAsync(ct), realm, faction) : null;
+            return new ListFetchResult(code, list);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ListFetchResult(0, null); }
     }
+
+    public async Task<RealmList?> FetchListAsync(string realm, string faction, CancellationToken ct = default) =>
+        (await FetchListResultAsync(realm, faction, ct)).List;
 
     public Task<ApiResponse> SendAsync(string jsonBody, CancellationToken ct = default) =>
         PostJsonAsync($"{_endpoints.Service.TrimEnd('/')}/v1/send", jsonBody, ct);

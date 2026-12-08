@@ -57,7 +57,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     public HelperSettings Settings { get; }
     public GameInstallInfo GameInfo { get; private set; }
     public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => _engine.HeldLists;
-    public DateTimeOffset? LastFetchedAt { get; private set; }
+    public DateTimeOffset? LastFetchedAt => _engine.LastFetchedAt;
 
     public CoreEngineAdapter(HelperSettings settings, ServiceEndpoints endpoints)
     {
@@ -65,6 +65,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
         _client = new ListClient(new HttpClient(), endpoints);
         _engine = new Engine(Settings, _client, _sendLog, HelperSettings.DefaultPath);
         GameInfo = GameFolders.Find(Settings.GameFolder);
+        if (GameInfo.Found && GameInfo.ClientFolder is not null) _engine.LoadCachedLists(GameInfo.ClientFolder);
         if (Settings.Characters.Count > 0) AttachWatcher();
     }
 
@@ -90,6 +91,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
         Settings.GameFolder = folder;
         GameInfo = GameFolders.Find(folder);
         Settings.Save();
+        if (GameInfo.Found && GameInfo.ClientFolder is not null) _engine.LoadCachedLists(GameInfo.ClientFolder);
         if (Settings.Characters.Count > 0) AttachWatcher();
     }
 
@@ -99,17 +101,13 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     public async Task<bool> SyncAsync(CancellationToken ct = default)
     {
         if (!GameInfo.Found || GameInfo.ClientFolder is null) return false;
-        bool ok = await _engine.SyncAsync(ReadSnapshots(), GameInfo.ClientFolder, GameInfo.InterfaceVersion, ct);
-        if (ok) LastFetchedAt = DateTimeOffset.Now;
-        return ok;
+        return await _engine.SyncAsync(ReadSnapshots(), GameInfo.ClientFolder, GameInfo.InterfaceVersion, ct);
     }
 
     public async Task<bool> RefreshAsync(CancellationToken ct = default)
     {
         if (!GameInfo.Found || GameInfo.ClientFolder is null) return false;
-        bool ok = await _engine.RefreshAsync(GameInfo.ClientFolder, GameInfo.InterfaceVersion, ct);
-        if (ok) LastFetchedAt = DateTimeOffset.Now;
-        return ok;
+        return await _engine.RefreshAsync(GameInfo.ClientFolder, GameInfo.InterfaceVersion, ct);
     }
 
     public Task<ApiResponse> ForgetAsync(CancellationToken ct = default) => _engine.ForgetAsync(ct);
@@ -139,7 +137,7 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add("Quit", null, (_, _) => Quit());
 
         using Stream? icoStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("WuberHelper.Resources.wuber.ico");
-        _tray = new NotifyIcon { Icon = icoStream is not null ? new Icon(icoStream) : SystemIcons.Application, Text = "Wuber Helper", ContextMenuStrip = menu, Visible = true };
+        _tray = new NotifyIcon { Icon = icoStream is not null ? new Icon(icoStream) : SystemIcons.Application, Text = $"Wuber Helper {Program.GetDisplayVersion()}", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
 
         _timer = new System.Windows.Forms.Timer { Interval = 15 * 60 * 1000 };
@@ -153,6 +151,16 @@ internal sealed class TrayApp : ApplicationContext
         };
         _timer.Start();
         ShowWindow();
+        if (_engine.Settings.Characters.Count > 0 && !_engine.Settings.Paused)
+        {
+            _ = RefreshAndUpdateAsync();
+        }
+    }
+
+    private async Task RefreshAndUpdateAsync()
+    {
+        await _engine.RefreshAsync();
+        (_activeForm as MainWindow)?.RefreshView();
     }
 
     private void TogglePause()

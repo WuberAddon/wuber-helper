@@ -68,7 +68,7 @@ public sealed class MainWindow : ThemedForm
         websiteButton.Click += (_, _) => _openUrl(WebsiteUrl);
         seeSentButton.Click += (_, _) => ShowSendLog();
 
-        var titleLbl = new Label { Text = "Wuber Helper 1.0.0", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 2), Anchor = AnchorStyles.Left };
+        var titleLbl = new Label { Name = "headerTitleLabel", Text = $"Wuber Helper {Program.GetDisplayVersion()}", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 2), Anchor = AnchorStyles.Left };
         var titleStack = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Margin = new Padding(0), Anchor = AnchorStyles.Left };
         titleStack.Controls.Add(titleLbl, 0, 0);
         titleStack.Controls.Add(_gameLabel, 0, 1);
@@ -267,24 +267,32 @@ public sealed class MainWindow : ThemedForm
         _charsTable.RowCount = row;
 
         int totalNames = 0;
-        var summaryPairs = _engine.HeldLists.Keys
-            .Concat(_engine.Settings.Characters
-                .Where(c => ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction))
-                .Select(c => (c.Realm, c.Faction)))
-            .Distinct()
-            .OrderBy(p => p.Item1, StringComparer.Ordinal)
-            .ThenBy(p => p.Item2, StringComparer.Ordinal)
-            .ToList();
-        List<string> listLines = summaryPairs.Select(pair =>
+        List<string> listLines;
+        if (_engine.HeldLists.Count == 0 && _engine.LastFetchedAt is null)
         {
-            if (_engine.HeldLists.TryGetValue(pair, out RealmList? l))
+            listLines = ["List not fetched yet."];
+        }
+        else
+        {
+            var summaryPairs = _engine.HeldLists.Keys
+                .Concat(_engine.Settings.Characters
+                    .Where(c => ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction))
+                    .Select(c => (c.Realm, c.Faction)))
+                .Distinct()
+                .OrderBy(p => p.Item1, StringComparer.Ordinal)
+                .ThenBy(p => p.Item2, StringComparer.Ordinal)
+                .ToList();
+            listLines = summaryPairs.Select(pair =>
             {
-                totalNames += l.Names.Count;
-                int d = l.Names.Count(n => n.Role == "d"), r = l.Names.Count(n => n.Role == "r"), cl = l.Names.Count(n => n.Role == "c");
-                return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} {(d == 1 ? "driver" : "drivers")}, {r} {(r == 1 ? "rider" : "riders")}, {cl} {(cl == 1 ? "clicker" : "clickers")}";
-            }
-            return $"{pair.Item1} {(pair.Item2 == "A" ? "Alliance" : "Horde")}: 0 drivers, 0 riders, 0 clickers";
-        }).ToList();
+                if (_engine.HeldLists.TryGetValue(pair, out RealmList? l))
+                {
+                    totalNames += l.Names.Count;
+                    int d = l.Names.Count(n => n.Role == "d"), r = l.Names.Count(n => n.Role == "r"), cl = l.Names.Count(n => n.Role == "c");
+                    return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} {(d == 1 ? "driver" : "drivers")}, {r} {(r == 1 ? "rider" : "riders")}, {cl} {(cl == 1 ? "clicker" : "clickers")}";
+                }
+                return $"{pair.Item1} {(pair.Item2 == "A" ? "Alliance" : "Horde")}: 0 drivers, 0 riders, 0 clickers";
+            }).ToList();
+        }
         string fetched = _engine.LastFetchedAt is DateTimeOffset ft ? $"Fetched {ft.LocalDateTime:HH:mm}. " : string.Empty;
         listLines.Add($"{fetched}The game loads it at your next login or /reload.");
         _listSummaryLabel.Text = string.Join(Environment.NewLine, listLines);
