@@ -8,7 +8,7 @@ const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(path, body) {
-  return new Request(`https://example.workers.dev${path}`, {
+  return new Request(`https://helper.wuber.io${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
@@ -130,7 +130,7 @@ test("bad entries are dropped while bad envelope returns 400 and unknown route 4
   const textBad = await resBad.text();
   assert.equal(textBad.includes("SecretMarker123"), false);
 
-  const res404 = await handler(new Request("https://example.workers.dev/v1/nope", { method: "GET" }));
+  const res404 = await handler(new Request("https://helper.wuber.io/v1/nope", { method: "GET" }));
   assert.equal(res404.status, 404);
 });
 
@@ -310,4 +310,39 @@ test("existing name keeps first owner until 30 days unconfirmed", async () => {
     }),
   );
   assert.equal(store.getName("EU-PvE", "H", "old char"), null);
+});
+
+test("off from another install removes nothing", async () => {
+  const store = createFakeStore();
+  const handler = createHandler({ store, env: ENV, now: () => 1765091400 });
+
+  await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
+    }),
+  );
+  store.clearDirty("EU-PvE", "H");
+
+  const resB = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_B,
+      off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+    }),
+  );
+  assert.equal(resB.status, 200);
+  assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
+  assert.equal(store.isDirty("EU-PvE", "H"), false);
+
+  await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+    }),
+  );
+  assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
+  assert.equal(store.isDirty("EU-PvE", "H"), true);
 });

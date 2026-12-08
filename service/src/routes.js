@@ -197,12 +197,19 @@ export function createHandler({
       }
 
       let ownedCount = await store.countInstallNames(installHash);
+      const takenOff = [];
       for (const raw of chars) {
         const c = checkCharEntry(raw);
         if (!c) continue;
         const rem = await store.isRemoved(c.realm, c.key);
         if (rem) {
-          if (rem.why === "strike" || rem.by_install !== installHash) continue;
+          if (rem.why === "strike") continue;
+          if (!c.relist || rem.by_install !== installHash) {
+            if (takenOff.length < MAX_CHARS_PER_INSTALL) {
+              takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
+            }
+            continue;
+          }
           if (ownedCount >= MAX_CHARS_PER_INSTALL) continue;
           await store.clearRemoved({ realm: c.realm, key: c.key });
         }
@@ -229,7 +236,7 @@ export function createHandler({
       }
 
       await store.recordSend(installHash, today, seenUsed);
-      return jsonResponse(200, { ok: true });
+      return jsonResponse(200, takenOff.length > 0 ? { ok: true, taken_off: takenOff } : { ok: true });
     }
 
     return jsonResponse(404, { ok: false, why: "not_found" });

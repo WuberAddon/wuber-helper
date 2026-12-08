@@ -5,8 +5,8 @@ export function createD1Store(db) {
   const q = (sql, ...args) => db.prepare(sql).bind(...args);
   const markDirty = (realm, faction) =>
     q(
-      "INSERT INTO lists (realm, faction, body, made, dirty) VALUES (?, ?, '', 0, 1) " +
-        "ON CONFLICT(realm, faction) DO UPDATE SET dirty = 1",
+      "INSERT INTO lists (realm, faction, body, made, dirty, ver) VALUES (?, ?, '', 0, 1, 1) " +
+        "ON CONFLICT(realm, faction) DO UPDATE SET dirty = 1, ver = ver + 1",
       realm,
       faction,
     ).run();

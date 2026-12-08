@@ -8,7 +8,7 @@ const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(path, body, headers = {}) {
-  return new Request(`https://example.workers.dev${path}`, {
+  return new Request(`https://helper.wuber.io${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
@@ -71,24 +71,52 @@ test("takeoff checks origin, deletes both factions, and blocks other installs on
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
   assert.equal(store.getName("EU-PvE", "A", "mia farwalker"), null);
 
-  // Another install cannot re-list the taken-off name
-  await handler(
+  // Another install cannot re-list the taken-off name (even with relist:true)
+  const resB = await handler(
     post("/v1/send", {
       v: 1,
       install: INSTALL_B,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
     }),
   );
+  assert.equal(resB.status, 200);
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
-  // The install that originally added it CAN re-list it
-  await handler(
+  // Ordinary send from the original install does NOT re-list and reports taken_off
+  const resOrd = await handler(
     post("/v1/send", {
       v: 1,
       install: INSTALL_A,
       chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
     }),
   );
+  assert.equal(resOrd.status, 200);
+  assert.deepEqual(await resOrd.json(), {
+    ok: true,
+    taken_off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+  });
+  assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
+
+  // Non-boolean relist is dropped by checkCharEntry
+  const resBadRelist = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: "yes" }],
+    }),
+  );
+  assert.deepEqual(await resBadRelist.json(), { ok: true });
+  assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
+
+  // The install that originally added it CAN re-list it with explicit relist: true
+  const resRelist = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+    }),
+  );
+  assert.deepEqual(await resRelist.json(), { ok: true });
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
 });
 
@@ -131,14 +159,15 @@ test("strike requires token, blocks all installs, and undo lifts it", async () =
     post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
   );
 
-  // Even the original install cannot re-list a struck name
-  await handler(
+  // Even the original install with relist:true cannot re-list a struck name, and strike is NOT reported in taken_off
+  const resAfterStrike = await handler(
     post("/v1/send", {
       v: 1,
       install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
     }),
   );
+  assert.deepEqual(await resAfterStrike.json(), { ok: true });
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
   // Undo lifts the strike

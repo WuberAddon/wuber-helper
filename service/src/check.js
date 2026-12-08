@@ -62,7 +62,8 @@ export function checkCharEntry(entry) {
   const faction = checkFaction(entry.faction);
   const role = checkRole(entry.role);
   if (!name || !realm || !faction || !role) return null;
-  return { name, key: nameKey(name), realm, faction, role };
+  if (entry.relist !== undefined && typeof entry.relist !== "boolean") return null;
+  return { name, key: nameKey(name), realm, faction, role, relist: entry.relist === true };
 }
 
 export function checkOffEntry(entry) {
