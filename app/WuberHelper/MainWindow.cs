@@ -73,6 +73,11 @@ public sealed class MainWindow : Form
         RefreshView();
     }
 
+    public string GetListSummaryText() => _listSummaryLabel.Text;
+    public string GetSentText() => _sentLabel.Text;
+    public CheckBox? GetCharacterCheckBox(string name) =>
+        _charsPanel.Controls.OfType<CheckBox>().FirstOrDefault(cb => cb.Text.StartsWith(name + " ", StringComparison.OrdinalIgnoreCase));
+
     private Label SectionHeader(string text) => new() { Text = text, AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 8, 0, 4) };
 
     public void RefreshView()
@@ -90,7 +95,7 @@ public sealed class MainWindow : Form
             bool listMe = !listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) || lm;
             string fac = c.Faction == "A" ? "Alliance" : "Horde";
             string role = c.Role switch { "d" => "Driver", "c" => "Clicker", _ => "Rider" };
-            string state = !listMe ? "List me is off in Wuber" : (c.WasListed ? "on the list" : "not on the list");
+            string state = !listMe ? "\"List me\" is off in Wuber" : (c.WasListed ? "on the list" : "not on the list");
             var cb = new CheckBox { Text = $"{c.Name}   {c.Realm}   {fac}   {role}   {state}", AutoSize = true, Enabled = listMe, Checked = listMe && c.Ticked };
             cb.CheckedChanged += async (_, _) =>
             {
@@ -105,7 +110,7 @@ public sealed class MainWindow : Form
         List<string> listLines = _engine.HeldLists.Values.Select(l =>
         {
             int d = l.Names.Count(n => n.Role == "d"), r = l.Names.Count(n => n.Role == "r"), cl = l.Names.Count(n => n.Role == "c");
-            return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} drivers, {r} riders, {cl} clickers";
+            return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} {(d == 1 ? "driver" : "drivers")}, {r} {(r == 1 ? "rider" : "riders")}, {cl} {(cl == 1 ? "clicker" : "clickers")}";
         }).ToList();
         string fetched = _engine.LastFetchedAt is DateTimeOffset ft ? $"Fetched {ft.LocalDateTime:HH:mm}. " : string.Empty;
         listLines.Add($"{fetched}The game loads it at your next login or /reload.");
@@ -116,17 +121,18 @@ public sealed class MainWindow : Form
 
     private static string FormatLastSent(string? line)
     {
-        if (string.IsNullOrWhiteSpace(line)) return "LAST SENT: Nothing sent yet.";
+        if (string.IsNullOrWhiteSpace(line)) return "Nothing sent yet.";
         string[] parts = line.Split('\t', 3);
-        if (parts.Length < 3 || !DateTimeOffset.TryParse(parts[0], out DateTimeOffset dt)) return "LAST SENT: Nothing sent yet.";
+        if (parts.Length < 3 || !DateTimeOffset.TryParse(parts[0], out DateTimeOffset dt)) return "Nothing sent yet.";
         try
         {
             using JsonDocument doc = JsonDocument.Parse(parts[2]);
             int chars = doc.RootElement.TryGetProperty("chars", out var ce) && ce.ValueKind == JsonValueKind.Array ? ce.GetArrayLength() : 0;
             int seen = doc.RootElement.TryGetProperty("seen", out var se) && se.ValueKind == JsonValueKind.Array ? se.GetArrayLength() : 0;
-            return $"LAST SENT, {dt.LocalDateTime:HH:mm}   {chars} of your names, {seen} drivers you heard who are on the list";
+            string seenLabel = seen == 1 ? "driver you heard who is on the list" : "drivers you heard who are on the list";
+            return $"Last sent at {dt.LocalDateTime:HH:mm}: {chars} of your names, {seen} {seenLabel}";
         }
-        catch (JsonException) { return $"LAST SENT, {dt.LocalDateTime:HH:mm}"; }
+        catch (JsonException) { return $"Last sent at {dt.LocalDateTime:HH:mm}"; }
     }
 
     private void ShowSendLog()

@@ -68,7 +68,7 @@ public sealed class FirstRunWindow : Form
             bool supportedRealm = ListRules.IsValidRealmType(ch.RealmType);
             var cb = new CheckBox
             {
-                Text = ch.ListMe ? ch.Name : $"{ch.Name} (List me is off in Wuber)",
+                Text = ch.ListMe ? ch.Name : $"{ch.Name} (\"List me\" is off in Wuber)",
                 AutoSize = true,
                 Enabled = ch.ListMe && supportedRealm,
                 Checked = ch.ListMe && supportedRealm && ch.WasDriver
