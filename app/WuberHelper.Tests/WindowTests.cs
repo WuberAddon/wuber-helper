@@ -818,4 +818,38 @@ public sealed class WindowTests
             Assert.Equal(1, engine.SyncCount);
         });
     }
+
+    [Fact]
+    public void MainWindow_TakenOffOnSite_ShowsExactTagWhenUnticked_HidesWhenTickedAgain()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice
+            {
+                Name = "Mia Farwalker",
+                Realm = "EU-PvE",
+                Faction = "H",
+                Role = "d",
+                Ticked = false,
+                WasListed = false,
+                TakenOffOnSite = true
+            });
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Control? tag = form.Controls.Find("statusTag_Mia Farwalker", true).SingleOrDefault();
+            Assert.NotNull(tag);
+            Assert.Equal("Taken off on wuber.io. Tick to list again.", tag!.Text);
+
+            form.GetCharacterCheckBox("Mia Farwalker")!.Checked = true;
+            Application.DoEvents();
+
+            Control? tagAfter = form.Controls.Find("statusTag_Mia Farwalker", true).SingleOrDefault();
+            Assert.NotNull(tagAfter);
+            Assert.NotEqual("Taken off on wuber.io. Tick to list again.", tagAfter!.Text);
+        });
+    }
 }

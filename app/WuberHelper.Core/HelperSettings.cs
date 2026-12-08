@@ -22,6 +22,7 @@ public sealed class CharacterChoice
     public string Role { get; set; } = string.Empty;
     public bool Ticked { get; set; }
     public bool WasListed { get; set; }
+    public bool TakenOffOnSite { get; set; }
 }
 
 public sealed record ServiceEndpoints([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("service")] string Service, [property: JsonPropertyName("lists")] string Lists)

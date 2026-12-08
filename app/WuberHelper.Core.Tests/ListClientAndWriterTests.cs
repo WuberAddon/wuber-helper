@@ -112,6 +112,49 @@ public sealed class ListClientAndWriterTests
         }
     }
 
+    private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    [Fact]
+    public async Task SendAsync_ParsesTakenOff_DropsHostileEntries_AndEmptyWhenMissing()
+    {
+        string answerJson = JsonSerializer.Serialize(new
+        {
+            ok = true,
+            taken_off = new object[]
+            {
+                new { name = "Mia Farwalker", realm = "EU-PvE", faction = "H" },
+                new { name = "Bad\"Name", realm = "EU-PvE", faction = "H" },
+                new { name = "Dan Oakhollow", realm = "EU-RPPvP", faction = "H" },
+                new { name = "Dan Oakhollow", realm = "EU-PvE", faction = "X" }
+            }
+        });
+
+        using var handlerWith = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(answerJson, Encoding.UTF8, "application/json")
+        });
+        using var clientWith = new ListClient(handlerWith, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+        ApiResponse resWith = await clientWith.SendAsync("""{"v":1}""");
+
+        Assert.True(resWith.Ok);
+        Assert.Single(resWith.TakenOff);
+        Assert.Equal(new TakenOffEntry("Mia Farwalker", "EU-PvE", "H"), resWith.TakenOff[0]);
+
+        using var handlerWithout = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"ok":true}""", Encoding.UTF8, "application/json")
+        });
+        using var clientWithout = new ListClient(handlerWithout, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+        ApiResponse resWithout = await clientWithout.SendAsync("""{"v":1}""");
+
+        Assert.True(resWithout.Ok);
+        Assert.Empty(resWithout.TakenOff);
+    }
+
     private static string Suffix(int i)
     {
         Span<char> buf = stackalloc char[4];
