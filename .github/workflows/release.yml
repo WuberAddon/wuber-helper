@@ -41,7 +41,7 @@ jobs:
       - name: Smoke-test --version
         shell: pwsh
         run: |
-          $actual = (& release-out/publish/WuberHelper.exe --version).Trim()
+          $actual = (& release-out/publish/WuberHelper.exe --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -ne $env:VERSION) {
             throw "Expected version '$($env:VERSION)', got '$actual' (exit $LASTEXITCODE)"
           }
