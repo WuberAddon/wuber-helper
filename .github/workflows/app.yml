@@ -22,3 +22,15 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Run tests
         run: dotnet test app/WuberHelper.sln
+      - name: Publish single-file exe and verify --version
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "wh-pub-test"
+          dotnet publish app/WuberHelper/WuberHelper.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $out "WuberHelper.exe"
+          if (-not (Test-Path $exe)) { throw "Missing published exe at $exe" }
+          $ver = (& $exe --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $ver -ne "1.0.0") {
+            throw "Expected '1.0.0' (exit 0), got '$ver' (exit $LASTEXITCODE)"
+          }
