@@ -140,4 +140,30 @@ public sealed class BuildAndDocsTests
         }
         Assert.True(hits.Count == 0, "Hardcoded x.y.z version literals found:\n" + string.Join("\n", hits));
     }
+
+    [Fact]
+    public void ReleaseNotes_TemplateHasVersionPlaceholderAndWorkflowFillsIt()
+    {
+        string root = FindRepoRoot();
+        string notesPath = Path.Combine(root, "app", "RELEASE-NOTES.md");
+        Assert.True(File.Exists(notesPath), $"Missing {notesPath}");
+        string notes = File.ReadAllText(notesPath);
+
+        Assert.Contains("{{VERSION}}", notes, StringComparison.Ordinal);
+        Assert.False(Regex.IsMatch(notes, @"(?:^|[\s""'`(])[A-Za-z]:[/\\]"), "RELEASE-NOTES.md must not contain local drive paths.");
+        Assert.DoesNotContain("PR #", notes, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("A2k", notes, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("job ", notes, StringComparison.OrdinalIgnoreCase);
+
+        string rendered = notes.Replace("{{VERSION}}", "1.2.3", StringComparison.Ordinal);
+        Assert.Contains("WuberHelper-1.2.3.zip", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("{{", rendered, StringComparison.Ordinal);
+
+        string workflowPath = Path.Combine(root, ".github", "workflows", "release.yml");
+        string yml = File.ReadAllText(workflowPath);
+        Assert.Contains("app/RELEASE-NOTES.md", yml, StringComparison.Ordinal);
+        Assert.Contains("{{VERSION}}", yml, StringComparison.Ordinal);
+        Assert.Contains("{{", yml, StringComparison.Ordinal);
+        Assert.DoesNotContain("--notes-file app/DOWNLOAD.md", yml, StringComparison.Ordinal);
+    }
 }

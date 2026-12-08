@@ -74,7 +74,7 @@ export function createFakeStore() {
     },
     async markSeen({ realm, faction, key, at, place }) {
       const row = names.get(nk(realm, faction, key));
-      if (!row || row.role !== "d") return false;
+      if (!row || row.role !== "d" || !(row.last_open < at)) return false;
       row.last_open = at;
       row.place = place;
       writes.push({ op: "markSeen", realm, faction, key, at, place });

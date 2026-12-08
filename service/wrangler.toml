@@ -10,4 +10,4 @@ crons = ["*/15 * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "wuber-helper"
-database_id = "PASTE_DATABASE_ID_HERE"
+database_id = "e567e632-0bd9-44bb-8c0f-9ebcc4d1a2a8"

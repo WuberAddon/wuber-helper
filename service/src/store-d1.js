@@ -65,8 +65,8 @@ export function createD1Store(db) {
     },
     async markSeen({ realm, faction, key, at, place }) {
       const res = await q(
-        "UPDATE names SET last_open = ?, place = ? WHERE realm = ? AND faction = ? AND key = ? AND role = 'd'",
-        at, place, realm, faction, key,
+        "UPDATE names SET last_open = ?, place = ? WHERE realm = ? AND faction = ? AND key = ? AND role = 'd' AND last_open < ?",
+        at, place, realm, faction, key, at,
       ).run();
       if (res?.meta?.changes > 0) {
         await markDirty(realm, faction);
