@@ -65,6 +65,23 @@ public static class SavedFileReader
         List<CharacterRecord> characters = new();
         if (db.TryGetValue("chars", out object? charsObj) && charsObj is Dictionary<string, object?> charsDict)
         {
+            HashSet<string> crewNames = new(StringComparer.OrdinalIgnoreCase);
+            foreach (object? val in charsDict.Values)
+            {
+                if (val is not Dictionary<string, object?> entry) continue;
+                if (!entry.TryGetValue("crew", out object? crewObj) || crewObj is not Dictionary<string, object?> crewDict) continue;
+                foreach (object? mVal in crewDict.Values)
+                {
+                    if (mVal is Dictionary<string, object?> mEntry
+                        && mEntry.TryGetValue("name", out object? mNameObj)
+                        && mNameObj is string mName
+                        && !string.IsNullOrWhiteSpace(mName))
+                    {
+                        crewNames.Add(mName.Trim());
+                    }
+                }
+            }
+
             foreach ((string key, object? val) in charsDict)
             {
                 if (val is not Dictionary<string, object?> entry) continue;
@@ -73,11 +90,13 @@ public static class SavedFileReader
 
                 bool listMe = !entry.TryGetValue("starter", out object? starterObj) || starterObj is not bool s || s;
                 bool wasDriver = entry.TryGetValue("drive", out object? driveObj) && driveObj is bool d && d;
+                bool isCrew = (entry.TryGetValue("captain", out object? capObj) && capObj is string cap && !string.IsNullOrWhiteSpace(cap))
+                    || crewNames.Contains(name);
                 string realmType = entry.TryGetValue("ruleset", out object? crsObj) && crsObj is string crs && !string.IsNullOrWhiteSpace(crs)
                     ? crs.Trim()
                     : accountRuleset ?? AccountSnapshot.UnknownRealmType;
 
-                characters.Add(new CharacterRecord(name, realmType, listMe, wasDriver));
+                characters.Add(new CharacterRecord(name, realmType, listMe, wasDriver, isCrew));
             }
         }
 

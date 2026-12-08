@@ -8,18 +8,29 @@ public sealed class FirstRunWindow : ThemedForm
 
     private readonly IHelperEngine _engine;
     private readonly Action? _onJoined;
+    private readonly Func<ClickerConfirmDialog, bool> _showClickerConfirm;
     private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 6, 0, 0) };
     private readonly Button _browseButton = new() { Text = "Show me your World of Warcraft folder", Margin = new Padding(0, 8, 0, 0) };
     private readonly TableLayoutPanel _rowsPanel = new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 4, Margin = new Padding(0) };
     private readonly List<CharRow> _rows = new();
     private readonly Dictionary<string, DarkCheckBox> _boxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DarkComboBox> _roleBoxes = new(StringComparer.OrdinalIgnoreCase);
 
+    public Label clickerNoteLabel { get; } = new()
+    {
+        Name = "clickerNoteLabel",
+        Text = "Only pick Clicker if you want to help other players' Warlocks summon. Your own crew doesn't need listing.",
+        AutoSize = true,
+        ForeColor = WuberTheme.Dim,
+        Margin = new Padding(0, 8, 0, 0)
+    };
     public Button joinButton { get; } = new() { Name = "joinButton", Text = "Join the Wuber list", Margin = new Padding(0, 4, 0, 0) };
 
-    public FirstRunWindow(IHelperEngine engine, Action? onJoined = null)
+    public FirstRunWindow(IHelperEngine engine, Action? onJoined = null, Func<ClickerConfirmDialog, bool>? showClickerConfirm = null)
     {
         _engine = engine;
         _onJoined = onJoined;
+        _showClickerConfirm = showClickerConfirm ?? (dlg => dlg.ShowDialog(this) == DialogResult.OK && dlg.Confirmed);
 
         WuberTheme.StyleGhostButton(_browseButton, 34);
         WuberTheme.StyleGoldButton(joinButton, 36);
@@ -41,8 +52,13 @@ public sealed class FirstRunWindow : ThemedForm
         var heroCard = new CardPanel(WuberTheme.HeaderBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
         heroCard.Controls.Add(heroGrid);
 
+        var tableInner = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
+        tableInner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        tableInner.Controls.Add(_rowsPanel, 0, 0);
+        tableInner.Controls.Add(clickerNoteLabel, 0, 1);
+
         var tableCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
-        tableCard.Controls.Add(_rowsPanel);
+        tableCard.Controls.Add(tableInner);
 
         var note = new Label { Text = "Listed riders are found first when a driver opens.", AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 12) };
 
@@ -57,6 +73,7 @@ public sealed class FirstRunWindow : ThemedForm
     }
 
     public CheckBox? GetCharacterCheckBox(string name) => _boxes.GetValueOrDefault(name);
+    public ComboBox? GetCharacterRoleComboBox(string name) => _roleBoxes.GetValueOrDefault(name);
 
     private void PickFolder()
     {
@@ -71,6 +88,7 @@ public sealed class FirstRunWindow : ThemedForm
         _rowsPanel.Controls.Clear();
         _rows.Clear();
         _boxes.Clear();
+        _roleBoxes.Clear();
 
         GameInstallInfo g = _engine.GameInfo;
         _gameLabel.Text = g.Found ? $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ") : "Game folder not found.";
@@ -94,7 +112,7 @@ public sealed class FirstRunWindow : ThemedForm
             {
                 Text = ch.ListMe ? ch.Name : $"{ch.Name} (\"List me\" is off in Wuber)",
                 Enabled = ch.ListMe && supportedRealm,
-                Checked = ch.ListMe && supportedRealm && ch.WasDriver,
+                Checked = ch.ListMe && supportedRealm && ch.WasDriver && !ch.IsCrew,
                 Margin = new Padding(0, 4, 14, 4)
             };
             Control realmCtrl = WuberTheme.CreateTag(
@@ -109,8 +127,41 @@ public sealed class FirstRunWindow : ThemedForm
 
             var role = new DarkComboBox { Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 0, 4) };
             role.Items.AddRange(["Driver", "Rider", "Clicker"]);
-            role.SelectedIndex = ch.WasDriver ? 0 : 1;
+            int prevRoleIndex = ch.WasDriver ? 0 : 1;
+            role.SelectedIndex = prevRoleIndex;
             role.SizeToItems(96);
+
+            bool reverting = false;
+            cb.CheckedChanged += (_, _) =>
+            {
+                if (reverting) return;
+                if (cb.Checked && role.SelectedIndex == 2)
+                {
+                    using var dlg = new ClickerConfirmDialog(ch.Name);
+                    if (!_showClickerConfirm(dlg))
+                    {
+                        reverting = true;
+                        cb.Checked = false;
+                        reverting = false;
+                    }
+                }
+            };
+            role.SelectedIndexChanged += (_, _) =>
+            {
+                if (reverting) return;
+                if (cb.Checked && role.SelectedIndex == 2)
+                {
+                    using var dlg = new ClickerConfirmDialog(ch.Name);
+                    if (!_showClickerConfirm(dlg))
+                    {
+                        reverting = true;
+                        role.SelectedIndex = prevRoleIndex;
+                        reverting = false;
+                        return;
+                    }
+                }
+                prevRoleIndex = role.SelectedIndex;
+            };
 
             _rowsPanel.Controls.Add(cb, 0, rowIdx);
             _rowsPanel.Controls.Add(realmCtrl, 1, rowIdx);
@@ -118,6 +169,7 @@ public sealed class FirstRunWindow : ThemedForm
             _rowsPanel.Controls.Add(role, 3, rowIdx);
             _rows.Add(new CharRow(ch, cb, fac, role));
             _boxes[ch.Name] = cb;
+            _roleBoxes[ch.Name] = role;
             rowIdx++;
         }
         joinButton.Enabled = _rows.Count > 0;

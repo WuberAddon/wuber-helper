@@ -512,7 +512,7 @@ public class ThemedForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(1);
+        Padding = new Padding(2);
         DoubleBuffered = true;
         WuberTheme.ApplyDarkChrome(this);
         Text = "Wuber Helper";
@@ -634,7 +634,7 @@ public class ThemedForm : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             RowCount = 2,
-            Location = new Point(1, 1),
+            Location = new Point(2, 2),
             Margin = new Padding(0),
             BackColor = WuberTheme.Night
         };
@@ -705,8 +705,8 @@ public class ThemedForm : Form
 
         bool dwmHandlesBorder = roundHr == 0 && borderHr == 0;
         PaintsSquareBorder = !dwmHandlesBorder;
-        Padding = dwmHandlesBorder ? new Padding(0) : new Padding(1);
-        _shell.Location = dwmHandlesBorder ? new Point(0, 0) : new Point(1, 1);
+        Padding = dwmHandlesBorder ? new Padding(0) : new Padding(2);
+        _shell.Location = dwmHandlesBorder ? new Point(0, 0) : new Point(2, 2);
         EnsureClientFitsShell();
         Invalidate();
     }
@@ -717,6 +717,8 @@ public class ThemedForm : Form
         if (!PaintsSquareBorder) return;
         using var pen = new Pen(WuberTheme.WindowBorderGold, 1f);
         e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        if (ClientSize.Width > 3 && ClientSize.Height > 3)
+            e.Graphics.DrawRectangle(pen, 1, 1, ClientSize.Width - 3, ClientSize.Height - 3);
     }
 
     protected override void OnShown(EventArgs e)
@@ -739,5 +741,50 @@ public class ThemedForm : Form
             return;
         }
         base.WndProc(ref m);
+    }
+}
+
+public sealed class ClickerConfirmDialog : ThemedForm
+{
+    public bool Confirmed { get; private set; }
+    public Button listAsClickerButton { get; } = new() { Name = "listAsClickerButton", Text = "List as clicker", Margin = new Padding(0, 0, 8, 0) };
+    public Button cancelButton { get; } = new() { Name = "cancelButton", Text = "Cancel", Margin = new Padding(0) };
+
+    public ClickerConfirmDialog(string characterName)
+    {
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
+        WuberTheme.StyleGoldButton(listAsClickerButton, 34);
+        WuberTheme.StyleGhostButton(cancelButton, 34);
+
+        listAsClickerButton.Click += (_, _) => { Confirmed = true; DialogResult = DialogResult.OK; Close(); };
+        cancelButton.Click += (_, _) => { Confirmed = false; DialogResult = DialogResult.Cancel; Close(); };
+        AcceptButton = listAsClickerButton;
+        CancelButton = cancelButton;
+
+        var msg = new Label
+        {
+            Name = "confirmMessageLabel",
+            Text = $"List {characterName} as a clicker? Other players' Warlocks will be able to ask them to help summon.",
+            AutoSize = true,
+            MaximumSize = new Size(440, 0),
+            ForeColor = WuberTheme.Text,
+            Margin = new Padding(0, 0, 0, 16)
+        };
+
+        var buttons = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            WrapContents = false,
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0)
+        };
+        buttons.Controls.AddRange([listAsClickerButton, cancelButton]);
+
+        var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.Controls.Add(msg, 0, 0);
+        root.Controls.Add(buttons, 0, 1);
+        SetContent(root);
     }
 }

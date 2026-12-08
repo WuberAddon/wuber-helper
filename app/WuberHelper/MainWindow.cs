@@ -9,6 +9,7 @@ public sealed class MainWindow : ThemedForm
     private readonly IStartupRegistry _startup;
     private readonly Func<string, bool> _confirm;
     private readonly Action<string> _openUrl;
+    private readonly Func<ClickerConfirmDialog, bool> _showClickerConfirm;
     private readonly LampBadge _lamp = new();
     private readonly PortalControl _portal = new(crestMode: false);
     private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 12) };
@@ -25,12 +26,22 @@ public sealed class MainWindow : ThemedForm
     public Button seeSentButton { get; } = new() { Name = "seeSentButton", Text = "See exactly what was sent", Margin = new Padding(0) };
     public CheckBox startWithWindowsCheckBox { get; } = new DarkCheckBox { Name = "startWithWindowsCheckBox", Text = "Start with Windows", Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 16, 0) };
 
-    public MainWindow(IHelperEngine engine, IStartupRegistry startupRegistry, Func<string, bool>? confirmAction = null, Action<string>? openUrl = null)
+    public Label clickerNoteLabel { get; } = new()
+    {
+        Name = "clickerNoteLabel",
+        Text = "Only pick Clicker if you want to help other players' Warlocks summon. Your own crew doesn't need listing.",
+        AutoSize = true,
+        ForeColor = WuberTheme.Dim,
+        Margin = new Padding(0, 8, 0, 0)
+    };
+
+    public MainWindow(IHelperEngine engine, IStartupRegistry startupRegistry, Func<string, bool>? confirmAction = null, Action<string>? openUrl = null, Func<ClickerConfirmDialog, bool>? showClickerConfirm = null)
     {
         _engine = engine;
         _startup = startupRegistry;
         _confirm = confirmAction ?? (msg => MessageBox.Show(this, msg, "Wuber Helper", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
         _openUrl = openUrl ?? (_ => { });
+        _showClickerConfirm = showClickerConfirm ?? (dlg => dlg.ShowDialog(this) == DialogResult.OK && dlg.Confirmed);
 
         WuberTheme.StyleGhostButton(pauseButton, 34);
         WuberTheme.StyleGhostButton(forgetButton, 34);
@@ -68,6 +79,7 @@ public sealed class MainWindow : ThemedForm
         var charsInner = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
         charsInner.Controls.Add(WuberTheme.Eyebrow("YOUR CHARACTERS"), 0, 0);
         charsInner.Controls.Add(_charsTable, 0, 1);
+        charsInner.Controls.Add(clickerNoteLabel, 0, 2);
         var charsCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
         charsCard.Controls.Add(charsInner);
 
@@ -143,8 +155,21 @@ public sealed class MainWindow : ThemedForm
             string status = !listMe ? "\"List me\" is off in Wuber" : (c.WasListed ? "On the list" : "Not on the list");
 
             var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Margin = new Padding(0, 3, 14, 3) };
+            bool reverting = false;
             cb.CheckedChanged += async (_, _) =>
             {
+                if (reverting) return;
+                if (cb.Checked && c.Role == "c")
+                {
+                    using var dlg = new ClickerConfirmDialog(c.Name);
+                    if (!_showClickerConfirm(dlg))
+                    {
+                        reverting = true;
+                        cb.Checked = false;
+                        reverting = false;
+                        return;
+                    }
+                }
                 c.Ticked = cb.Checked;
                 _engine.SaveSettings();
                 if (!_engine.Settings.Paused) await _engine.SyncAsync();

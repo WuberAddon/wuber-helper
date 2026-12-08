@@ -602,6 +602,7 @@ public sealed class WindowTests
                     using var bmp = new Bitmap(refused.ClientSize.Width, refused.ClientSize.Height);
                     refused.DrawToBitmap(bmp, new Rectangle(0, 0, refused.ClientSize.Width, refused.ClientSize.Height));
                     Assert.Equal(WuberTheme.WindowBorderGold.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
+                    Assert.Equal(WuberTheme.WindowBorderGold.ToArgb(), bmp.GetPixel(1, 1).ToArgb());
                 }
             }
         });
@@ -654,6 +655,167 @@ public sealed class WindowTests
                     System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr);
                 }
             }
+        });
+    }
+
+    [Fact]
+    public void FirstRun_PreTickRules_DriverTicked_RiderClickerCrewUnticked()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [
+                new CharacterRecord("Mia Farwalker", "EU-PvE", true, true, false),
+                new CharacterRecord("Dan Oakhollow", "EU-PvE", true, false, false),
+                new CharacterRecord("Crew Driver", "EU-PvE", true, true, true),
+                new CharacterRecord("Crew Rider", "EU-PvE", true, false, true)
+            ], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+
+            Assert.True(form.GetCharacterCheckBox("Mia Farwalker")!.Checked);
+            Assert.False(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
+            Assert.False(form.GetCharacterCheckBox("Crew Driver")!.Checked);
+            Assert.False(form.GetCharacterCheckBox("Crew Rider")!.Checked);
+        });
+    }
+
+    [Fact]
+    public void BothWindows_ClickerNoteAlwaysVisible()
+    {
+        const string expected = "Only pick Clicker if you want to help other players' Warlocks summon. Your own crew doesn't need listing.";
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            ShowOffScreen(firstRun);
+            Assert.True(firstRun.clickerNoteLabel.Visible);
+            Assert.Equal(expected, firstRun.clickerNoteLabel.Text);
+
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(main);
+            Assert.True(main.clickerNoteLabel.Visible);
+            Assert.Equal(expected, main.clickerNoteLabel.Text);
+        });
+    }
+
+    [Fact]
+    public void FirstRun_ClickerConfirm_TickingClicker_BothAnswers()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            int promptCount = 0;
+            bool acceptNext = false;
+            using var form = new FirstRunWindow(engine, showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                ShowOffScreen(dlg);
+                if (acceptNext) dlg.listAsClickerButton.PerformClick();
+                else dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+
+            CheckBox cb = form.GetCharacterCheckBox("Dan Oakhollow")!;
+            ComboBox role = form.GetCharacterRoleComboBox("Dan Oakhollow")!;
+            Assert.False(cb.Checked);
+
+            role.SelectedIndex = 2; // Clicker while unticked -> no prompt
+            Assert.Equal(0, promptCount);
+
+            acceptNext = false;
+            cb.Checked = true;
+            Assert.Equal(1, promptCount);
+            Assert.False(cb.Checked);
+
+            acceptNext = true;
+            cb.Checked = true;
+            Assert.Equal(2, promptCount);
+            Assert.True(cb.Checked);
+        });
+    }
+
+    [Fact]
+    public void FirstRun_ClickerConfirm_PickingClickerWhenTicked_BothAnswers()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            int promptCount = 0;
+            bool acceptNext = false;
+            string? seenMsg = null;
+            using var form = new FirstRunWindow(engine, showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                seenMsg = dlg.Controls.Find("confirmMessageLabel", true).FirstOrDefault()?.Text;
+                ShowOffScreen(dlg);
+                if (acceptNext) dlg.listAsClickerButton.PerformClick();
+                else dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+
+            CheckBox cb = form.GetCharacterCheckBox("Mia Farwalker")!;
+            ComboBox role = form.GetCharacterRoleComboBox("Mia Farwalker")!;
+            Assert.True(cb.Checked);
+            Assert.Equal(0, role.SelectedIndex); // Driver
+
+            acceptNext = false;
+            role.SelectedIndex = 2; // Clicker
+            Assert.Equal(1, promptCount);
+            Assert.Equal("List Mia Farwalker as a clicker? Other players' Warlocks will be able to ask them to help summon.", seenMsg);
+            Assert.Equal(0, role.SelectedIndex);
+
+            acceptNext = true;
+            role.SelectedIndex = 2;
+            Assert.Equal(2, promptCount);
+            Assert.Equal(2, role.SelectedIndex);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ClickerConfirm_TickingClicker_BothAnswers()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "c", Ticked = false });
+
+            int promptCount = 0;
+            bool acceptNext = false;
+            using var form = new MainWindow(engine, new FakeStartupRegistry(), showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                ShowOffScreen(dlg);
+                if (acceptNext) dlg.listAsClickerButton.PerformClick();
+                else dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+
+            CheckBox cb = form.GetCharacterCheckBox("Dan Oakhollow")!;
+            Assert.False(cb.Checked);
+
+            acceptNext = false;
+            cb.Checked = true;
+            Application.DoEvents();
+            Assert.Equal(1, promptCount);
+            Assert.False(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
+            Assert.Equal(0, engine.SyncCount);
+
+            acceptNext = true;
+            form.GetCharacterCheckBox("Dan Oakhollow")!.Checked = true;
+            Application.DoEvents();
+            Assert.Equal(2, promptCount);
+            Assert.True(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
+            Assert.Equal(1, engine.SyncCount);
         });
     }
 }
