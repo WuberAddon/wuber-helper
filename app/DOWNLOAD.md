@@ -2,6 +2,13 @@
 
 The Wuber Helper is a small open-source Windows tray app for the Wuber World of Warcraft addon. It fetches the shared list of characters for your realm type and faction into a data file in `Interface/AddOns/WuberHelper/`, and reads Wuber's saved file after you log out or `/reload`. It never touches the running game, and needs no account and no login.
 
+## How to install
+
+1. Download the zip from the release page.
+2. Unzip it anywhere and run `WuberHelper.exe`. When Windows warns, choose **More info**, then **Run anyway**.
+   We are in the process of getting a certificate, so soon the app will not need this step.
+3. It finds your game folder. Tick your characters and press **Join the Wuber list**.
+
 ## What it reads, and what never leaves your PC
 
 The Helper reads `WTF/Account/<account>/SavedVariables/Wuber.lua` as plain text (never executed) and picks out only your character entries and sightings of drivers already on the list.
@@ -37,7 +44,7 @@ It never sends your account folder name, file paths, gold, rides, notes, blocks,
 
 ## Windows will warn: the file is not signed yet. Check it first:
 
-Because the app is not code-signed yet (see [CODE_SIGNING.md](../CODE_SIGNING.md)), Windows SmartScreen will show a warning when you run it. Before clicking **More info** and **Run anyway**, verify the zip against this release:
+The app is not code-signed yet (we are getting a certificate; see [CODE_SIGNING.md](../CODE_SIGNING.md)), so Windows SmartScreen shows a warning when you run it. Before clicking **More info** and **Run anyway**, verify the zip against this release:
 
 1. **Check the SHA-256 checksum** in PowerShell and compare it with the `.sha256` file on this release page:
 

@@ -41,6 +41,14 @@ public sealed class BuildAndDocsTests
         Assert.Contains("Get-FileHash", text, StringComparison.Ordinal);
         Assert.Contains("gh attestation verify", text, StringComparison.Ordinal);
 
+        Assert.Contains("## How to install", text, StringComparison.Ordinal);
+        Assert.Contains("Join the Wuber list", text, StringComparison.Ordinal);
+        Assert.Contains("We are in the process of getting a certificate, so soon the app will not need this step.", text, StringComparison.Ordinal);
+        Assert.Contains("we are getting a certificate; see", text, StringComparison.Ordinal);
+        Assert.True(
+            text.IndexOf("## How to install", StringComparison.Ordinal) < text.IndexOf("## What it reads", StringComparison.Ordinal),
+            "## How to install must appear before ## What it reads.");
+
         Assert.Contains("account folder", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("gold", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("rides", text, StringComparison.OrdinalIgnoreCase);
