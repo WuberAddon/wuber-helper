@@ -1026,6 +1026,74 @@ public sealed class WindowTests
         });
     }
 
+    [Fact]
+    public void MainWindow_LogoAndPortalBadge_ScaleWithDpi96_144_192()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice
+            {
+                Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true
+            });
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            PictureBox logo = GetAllControls(form).OfType<PictureBox>().Single(p => p.Name == "headerLogo");
+            PortalControl portal = GetAllControls(form).OfType<PortalControl>().Single();
+
+            foreach (int dpi in new[] { 96, 144, 192 })
+            {
+                form.ApplyDpiScale(dpi);
+                Application.DoEvents();
+
+                int expectedLogo = WuberTheme.LogicalToDevicePx(56, dpi);
+                int expectedPortal = WuberTheme.LogicalToDevicePx(96, dpi);
+                Assert.InRange(Math.Abs(logo.Height - expectedLogo), 0, 1);
+                Assert.InRange(Math.Abs(portal.Width - expectedPortal), 0, 1);
+
+                foreach (int count in new[] { 0, 7, 99, 1234 })
+                {
+                    PortalControl.BadgeLayout layout = PortalControl.ComputeBadgeLayout(
+                        portal.Width, portal.Height, PortalControl.FormatBadgeCount(count), WuberTheme.HeadingFont.FontFamily);
+                    float cx = layout.Plate.X + layout.Plate.Width / 2f;
+                    float cy = layout.Plate.Y + layout.Plate.Height / 2f;
+                    float r = layout.Plate.Width / 2f;
+                    foreach (Rectangle rect in new[] { layout.NumberRect, layout.LabelRect })
+                    {
+                        foreach (Point p in new[] {
+                            new Point(rect.Left, rect.Top), new Point(rect.Right, rect.Top),
+                            new Point(rect.Left, rect.Bottom), new Point(rect.Right, rect.Bottom) })
+                        {
+                            float dx = p.X - cx, dy = p.Y - cy;
+                            Assert.True(dx * dx + dy * dy <= r * r + 0.5f,
+                                $"Badge spilled outside plate at dpi={dpi}, count={count}.");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void MainWindow_EmptyHeldLists_StillShowsRealmFactionZeroSummaryLine()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice
+            {
+                Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true
+            });
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.Contains("EU-PvE Horde: 0 drivers, 0 riders, 0 clickers", form.GetListSummaryText(), StringComparison.Ordinal);
+        });
+    }
+
     private static IEnumerable<Control> GetAllControls(Control root)
     {
         foreach (Control c in root.Controls)

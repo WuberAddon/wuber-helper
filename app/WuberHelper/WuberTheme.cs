@@ -43,6 +43,9 @@ internal static class WuberTheme
     [DllImport("user32.dll")]
     internal static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+    internal static int LogicalToDevicePx(int logicalPx, int dpi) =>
+        Math.Max(1, (int)MathF.Round(logicalPx * (Math.Max(96, dpi) / 96f)));
+
     public static void ApplyDarkChrome(Form form)
     {
         form.BackColor = Night;
@@ -365,6 +368,8 @@ internal sealed class LampBadge : Control
 
 internal sealed class PortalControl : Control
 {
+    internal const int CountLogicalPx = 96;
+    internal const int CrestLogicalPx = 112;
     private readonly bool _crestMode;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Image? _portalImg;
@@ -379,12 +384,31 @@ internal sealed class PortalControl : Control
         DoubleBuffered = true;
         SetStyle(ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
-        Size = crestMode ? new Size(112, 112) : new Size(96, 96);
+        ApplyDpiScale(96);
         _portalImg = WuberTheme.LoadImage("WuberHelper.Resources.portal-256.png");
         _crestImg = crestMode ? WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png") : null;
         _timer = new System.Windows.Forms.Timer { Interval = 33 };
         _timer.Tick += (_, _) => { _phase += 0.033f; Invalidate(); };
         _timer.Start();
+    }
+
+    internal void ApplyDpiScale(int dpi)
+    {
+        int px = WuberTheme.LogicalToDevicePx(_crestMode ? CrestLogicalPx : CountLogicalPx, dpi);
+        if (Width != px || Height != px) Size = new Size(px, px);
+        Invalidate();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiScale(DeviceDpi);
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyDpiScale(DeviceDpi);
     }
 
     internal readonly record struct BadgeLayout(RectangleF Plate, Rectangle NumberRect, Rectangle LabelRect, float NumberFontSize, float LabelFontSize);

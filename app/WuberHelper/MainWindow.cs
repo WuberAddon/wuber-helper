@@ -5,6 +5,7 @@ namespace WuberHelper;
 
 public sealed class MainWindow : ThemedForm
 {
+    internal const int HeaderLogoLogicalPx = 56;
     private readonly IHelperEngine _engine;
     private readonly IStartupRegistry _startup;
     private readonly Func<string, bool> _confirm;
@@ -12,6 +13,7 @@ public sealed class MainWindow : ThemedForm
     private readonly Func<ClickerConfirmDialog, bool> _showClickerConfirm;
     private readonly LampBadge _lamp = new();
     private readonly PortalControl _portal = new(crestMode: false);
+    private readonly PictureBox _headerLogo = new() { Name = "headerLogo", Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(HeaderLogoLogicalPx, HeaderLogoLogicalPx), Margin = new Padding(0, 0, 12, 0), Anchor = AnchorStyles.Left };
     private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0) };
     private readonly TableLayoutPanel _charsTable = new() { Name = "charsTable", AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0) };
     private readonly Dictionary<string, DarkCheckBox> _charBoxes = new(StringComparer.OrdinalIgnoreCase);
@@ -65,13 +67,12 @@ public sealed class MainWindow : ThemedForm
         websiteButton.Click += (_, _) => _openUrl("https://wuber.io/");
         seeSentButton.Click += (_, _) => ShowSendLog();
 
-        var crest = new PictureBox { Name = "headerLogo", Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(56, 56), Margin = new Padding(0, 0, 12, 0), Anchor = AnchorStyles.Left };
         var titleLbl = new Label { Text = "Wuber Helper 1.0.0", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 2), Anchor = AnchorStyles.Left };
         var titleStack = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Margin = new Padding(0), Anchor = AnchorStyles.Left };
         titleStack.Controls.Add(titleLbl, 0, 0);
         titleStack.Controls.Add(_gameLabel, 0, 1);
         var brandRow = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0), Anchor = AnchorStyles.Left };
-        brandRow.Controls.Add(crest, 0, 0);
+        brandRow.Controls.Add(_headerLogo, 0, 0);
         brandRow.Controls.Add(titleStack, 1, 0);
 
         _lamp.Anchor = AnchorStyles.Right;
@@ -132,6 +133,26 @@ public sealed class MainWindow : ThemedForm
         SetContent(root);
         FormClosing += (_, e) => { if (!AllowClose) { e.Cancel = true; Hide(); } };
         RefreshView();
+    }
+
+    internal void ApplyDpiScale(int dpi)
+    {
+        int logoPx = WuberTheme.LogicalToDevicePx(HeaderLogoLogicalPx, dpi);
+        if (_headerLogo.Width != logoPx || _headerLogo.Height != logoPx)
+            _headerLogo.Size = new Size(logoPx, logoPx);
+        _portal.ApplyDpiScale(dpi);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyDpiScale(DeviceDpi);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyDpiScale(e.DeviceDpiNew);
     }
 
     public string GetListSummaryText() => _listSummaryLabel.Text;
@@ -245,11 +266,23 @@ public sealed class MainWindow : ThemedForm
         _charsTable.RowCount = row;
 
         int totalNames = 0;
-        List<string> listLines = _engine.HeldLists.Values.Select(l =>
+        var summaryPairs = _engine.HeldLists.Keys
+            .Concat(_engine.Settings.Characters
+                .Where(c => ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction))
+                .Select(c => (c.Realm, c.Faction)))
+            .Distinct()
+            .OrderBy(p => p.Item1, StringComparer.Ordinal)
+            .ThenBy(p => p.Item2, StringComparer.Ordinal)
+            .ToList();
+        List<string> listLines = summaryPairs.Select(pair =>
         {
-            totalNames += l.Names.Count;
-            int d = l.Names.Count(n => n.Role == "d"), r = l.Names.Count(n => n.Role == "r"), cl = l.Names.Count(n => n.Role == "c");
-            return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} {(d == 1 ? "driver" : "drivers")}, {r} {(r == 1 ? "rider" : "riders")}, {cl} {(cl == 1 ? "clicker" : "clickers")}";
+            if (_engine.HeldLists.TryGetValue(pair, out RealmList? l))
+            {
+                totalNames += l.Names.Count;
+                int d = l.Names.Count(n => n.Role == "d"), r = l.Names.Count(n => n.Role == "r"), cl = l.Names.Count(n => n.Role == "c");
+                return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} {(d == 1 ? "driver" : "drivers")}, {r} {(r == 1 ? "rider" : "riders")}, {cl} {(cl == 1 ? "clicker" : "clickers")}";
+            }
+            return $"{pair.Item1} {(pair.Item2 == "A" ? "Alliance" : "Horde")}: 0 drivers, 0 riders, 0 clickers";
         }).ToList();
         string fetched = _engine.LastFetchedAt is DateTimeOffset ft ? $"Fetched {ft.LocalDateTime:HH:mm}. " : string.Empty;
         listLines.Add($"{fetched}The game loads it at your next login or /reload.");
