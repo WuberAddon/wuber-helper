@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\wuber.ico" />
+    <EmbeddedResource Include="Resources\logo-96.png" />
+    <EmbeddedResource Include="Resources\portal-256.png" />
   </ItemGroup>
 
   <ItemGroup>
