@@ -629,6 +629,7 @@ public class ThemedForm : Form
 
         _shell = new TableLayoutPanel
         {
+            Name = "windowShell",
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
@@ -718,6 +719,12 @@ public class ThemedForm : Form
         e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        EnsureClientFitsShell();
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_NCLBUTTONDBLCLK) return;
@@ -725,12 +732,10 @@ public class ThemedForm : Form
         {
             base.WndProc(ref m);
             MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(m.LParam);
-            Size needed = _shell.PreferredSize;
-            int minW = needed.Width + Padding.Horizontal + 64;
-            int minH = needed.Height + Padding.Vertical + 64;
-            if (mmi.ptMaxTrackSize.X < minW) mmi.ptMaxTrackSize.X = minW;
-            if (mmi.ptMaxTrackSize.Y < minH) mmi.ptMaxTrackSize.Y = minH;
-            Marshal.StructureToPtr(mmi, m.LParam, true);
+            if (mmi.ptMaxTrackSize.X < 4096) mmi.ptMaxTrackSize.X = 4096;
+            if (mmi.ptMaxTrackSize.Y < 4096) mmi.ptMaxTrackSize.Y = 4096;
+            Marshal.StructureToPtr(mmi, m.LParam, false);
+            m.Result = IntPtr.Zero;
             return;
         }
         base.WndProc(ref m);

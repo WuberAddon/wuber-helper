@@ -606,4 +606,54 @@ public sealed class WindowTests
             }
         });
     }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct TEST_POINT { public int X; public int Y; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct TEST_MINMAXINFO
+    {
+        public TEST_POINT ptReserved;
+        public TEST_POINT ptMaxSize;
+        public TEST_POINT ptMaxPosition;
+        public TEST_POINT ptMinTrackSize;
+        public TEST_POINT ptMaxTrackSize;
+    }
+
+    [Fact]
+    public void BothWindows_MinMaxInfoAllowsGrowingPastSmallDesktopLimit()
+    {
+        const int WM_GETMINMAXINFO = 0x0024;
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                ShowOffScreen(form);
+                Application.DoEvents();
+
+                var mmi = new TEST_MINMAXINFO
+                {
+                    ptMaxTrackSize = new TEST_POINT { X = 1044, Y = 788 }
+                };
+                int size = System.Runtime.InteropServices.Marshal.SizeOf<TEST_MINMAXINFO>();
+                IntPtr ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+                try
+                {
+                    System.Runtime.InteropServices.Marshal.StructureToPtr(mmi, ptr, false);
+                    _ = SendMessage(form.Handle, WM_GETMINMAXINFO, IntPtr.Zero, ptr);
+                    TEST_MINMAXINFO updated = System.Runtime.InteropServices.Marshal.PtrToStructure<TEST_MINMAXINFO>(ptr);
+                    Assert.True(updated.ptMaxTrackSize.X >= 4096, $"ptMaxTrackSize.X {updated.ptMaxTrackSize.X} < 4096");
+                    Assert.True(updated.ptMaxTrackSize.Y >= 4096, $"ptMaxTrackSize.Y {updated.ptMaxTrackSize.Y} < 4096");
+                }
+                finally
+                {
+                    System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr);
+                }
+            }
+        });
+    }
 }
