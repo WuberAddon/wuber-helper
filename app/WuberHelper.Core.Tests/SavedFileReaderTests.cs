@@ -1,0 +1,216 @@
+using Xunit;
+
+namespace WuberHelper.Core.Tests;
+
+public sealed class SavedFileReaderTests
+{
+    private static string FixturePath(string account) =>
+        Path.Combine(AppContext.BaseDirectory, "Fixtures", "wtf-root", "Account", account, "SavedVariables", "Wuber.lua");
+
+    [Fact]
+    public void FixtureAccount1_ReadsRulesetAndSeenDrivers_DropsDirectory()
+    {
+        SavedFileReadResult result = SavedFileReader.ReadFile(FixturePath("ACCOUNT1"), "ACCOUNT1");
+
+        Assert.True(result.Success, result.Error);
+        Assert.NotNull(result.Snapshot);
+        Assert.Equal("ACCOUNT1", result.Snapshot.AccountName);
+        Assert.Equal("EU-PvE", result.Snapshot.AccountRuleset);
+        Assert.Empty(result.Snapshot.Characters);
+
+        Assert.Equal(2, result.Snapshot.Sightings.Count);
+        DriverSighting shy = Assert.Single(result.Snapshot.Sightings, s => s.Name == "Shy Lock");
+        Assert.True(shy.Unlisted);
+        Assert.Equal(1763410000, shy.At);
+        Assert.Equal("EU-PvE", shy.RealmType);
+
+        DriverSighting dan = Assert.Single(result.Snapshot.Sightings, s => s.Name == "Dan Driver");
+        Assert.False(dan.Unlisted);
+        Assert.Equal(1763390000, dan.At);
+        Assert.Equal("EU-PvE", dan.RealmType);
+
+        // WuberDB.directory entries must never be included
+        Assert.DoesNotContain(result.Snapshot.Sightings, s => s.Name is "Bob Stone" or "Old Timer" or "Pvp Lock" or "Anita Lift");
+    }
+
+    [Fact]
+    public void FixtureAccount2_DropsInvalidName_FallsBackToUnknown()
+    {
+        SavedFileReadResult result = SavedFileReader.ReadFile(FixturePath("ACCOUNT2"), "ACCOUNT2");
+
+        Assert.True(result.Success, result.Error);
+        Assert.NotNull(result.Snapshot);
+        Assert.Null(result.Snapshot.AccountRuleset);
+
+        Assert.Equal(2, result.Snapshot.Sightings.Count);
+        DriverSighting bob = Assert.Single(result.Snapshot.Sightings, s => s.Name == "Bob Stone");
+        Assert.Equal("EU-PvE", bob.RealmType);
+        Assert.False(bob.Unlisted);
+
+        DriverSighting nowhere = Assert.Single(result.Snapshot.Sightings, s => s.Name == "Nowhere Man");
+        Assert.Equal(AccountSnapshot.UnknownRealmType, nowhere.RealmType);
+
+        Assert.DoesNotContain(result.Snapshot.Sightings, s => s.Name.Contains('"'));
+    }
+
+    [Fact]
+    public void Characters_ListMeAndWasDriverAndRulesetFallback_BothBranches()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "wh-chars-" + Guid.NewGuid().ToString("N") + ".lua");
+        try
+        {
+            File.WriteAllText(tempFile, """
+                WuberDB = {
+                  ["ruleset"] = "US-PvP",
+                  ["ignoredOther"] = { ["a"] = { 1, 2, 3 }, ["b"] = [==[long]==] },
+                  ["chars"] = {
+                    ["mia farwalker"] = { ["starter"] = false, ["drive"] = true, ["ruleset"] = "EU-PvE" },
+                    ["dan oakhollow"] = { ["starter"] = true, ["drive"] = false },
+                    ["tia stonepath"] = { ["drive"] = true },
+                    ["bad|name"] = { ["starter"] = true },
+                  },
+                }
+                """);
+
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            Assert.True(result.Success, result.Error);
+            Assert.NotNull(result.Snapshot);
+            Assert.Equal(3, result.Snapshot.Characters.Count);
+
+            CharacterRecord mia = Assert.Single(result.Snapshot.Characters, c => c.Name == "mia farwalker");
+            Assert.False(mia.ListMe);
+            Assert.True(mia.WasDriver);
+            Assert.Equal("EU-PvE", mia.RealmType);
+
+            CharacterRecord dan = Assert.Single(result.Snapshot.Characters, c => c.Name == "dan oakhollow");
+            Assert.True(dan.ListMe);
+            Assert.False(dan.WasDriver);
+            Assert.Equal("US-PvP", dan.RealmType);
+
+            CharacterRecord tia = Assert.Single(result.Snapshot.Characters, c => c.Name == "tia stonepath");
+            Assert.True(tia.ListMe);
+            Assert.True(tia.WasDriver);
+            Assert.Equal("US-PvP", tia.RealmType);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void Characters_NoRulesetAnywhere_UsesUnknown()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "wh-nors-" + Guid.NewGuid().ToString("N") + ".lua");
+        try
+        {
+            File.WriteAllText(tempFile, """
+                WuberDB = {
+                  ["chars"] = {
+                    ["mia farwalker"] = {},
+                  },
+                }
+                """);
+
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            Assert.True(result.Success, result.Error);
+            CharacterRecord mia = Assert.Single(result.Snapshot!.Characters);
+            Assert.Equal(AccountSnapshot.UnknownRealmType, mia.RealmType);
+            Assert.True(mia.ListMe);
+            Assert.False(mia.WasDriver);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void Safety_StringsContainingCodeAreText_RawFunctionCallsFail()
+    {
+        string marker = Path.Combine(Path.GetTempPath(), "wh-pwn-" + Guid.NewGuid().ToString("N"));
+        string safeFile = Path.Combine(Path.GetTempPath(), "wh-safe-" + Guid.NewGuid().ToString("N") + ".lua");
+        string codeFile = Path.Combine(Path.GetTempPath(), "wh-code-" + Guid.NewGuid().ToString("N") + ".lua");
+        try
+        {
+            File.WriteAllText(safeFile, $$"""
+                WuberDB = {
+                  ["ruleset"] = "EU-PvE",
+                  ["note"] = "os.execute('echo pwned') loadstring('return 1')",
+                  ["seenDrivers"] = {
+                    ["mia farwalker"] = { ["name"] = "Mia Farwalker", ["at"] = 1000 },
+                  },
+                }
+                """);
+
+            SavedFileReadResult safeResult = SavedFileReader.ReadFile(safeFile, "ACC");
+            Assert.True(safeResult.Success, safeResult.Error);
+            Assert.False(File.Exists(marker));
+
+            File.WriteAllText(codeFile, $$"""
+                os.execute("touch {{marker}}")
+                WuberDB = { ["ruleset"] = "EU-PvE" }
+                """);
+
+            SavedFileReadResult codeResult = SavedFileReader.ReadFile(codeFile, "ACC");
+            Assert.False(codeResult.Success);
+            Assert.Null(codeResult.Snapshot);
+            Assert.False(File.Exists(marker));
+        }
+        finally
+        {
+            if (File.Exists(safeFile)) File.Delete(safeFile);
+            if (File.Exists(codeFile)) File.Delete(codeFile);
+            if (File.Exists(marker)) File.Delete(marker);
+        }
+    }
+
+    [Fact]
+    public void BrokenSyntax_ReturnsErrorNotPartialRead()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "wh-broken-" + Guid.NewGuid().ToString("N") + ".lua");
+        try
+        {
+            File.WriteAllText(tempFile, """
+                WuberDB = {
+                  ["ruleset"] = "EU-PvE",
+                  ["seenDrivers"] = {
+                    ["mia farwalker"] = { ["name"] = "Mia Farwalker", ["at"] = 1000 },
+                  },
+                  ["broken" = 123
+                }
+                """);
+
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            Assert.False(result.Success);
+            Assert.Null(result.Snapshot);
+            Assert.NotNull(result.Error);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void OversizedFile_60MB_RefusedWithoutReading()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "wh-big-" + Guid.NewGuid().ToString("N") + ".lua");
+        try
+        {
+            using (FileStream fs = new(tempFile, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.SetLength(60L * 1024 * 1024);
+            }
+
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            Assert.False(result.Success);
+            Assert.Null(result.Snapshot);
+            Assert.Contains("50 MB", result.Error, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+}
