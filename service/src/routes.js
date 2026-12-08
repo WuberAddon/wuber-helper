@@ -93,7 +93,7 @@ export function createHandler({
   now = () => Math.floor(Date.now() / 1000),
   takeoffCounters = new Map(),
 }) {
-  const salt = env.INSTALL_SALT || "";
+  const salt = typeof env.INSTALL_SALT === "string" && env.INSTALL_SALT.length >= 16 ? env.INSTALL_SALT : null;
 
   return async function handle(request) {
     const url = new URL(request.url);
@@ -117,6 +117,7 @@ export function createHandler({
         return jsonResponse(403, { ok: false, why: "bad_origin" });
       }
       const cors = takeoffCorsHeaders();
+      if (!salt) return jsonResponse(503, { ok: false, why: "not_configured" }, cors);
       const addrHash = await sha256Hex(salt, request.headers.get("cf-connecting-ip") || "unknown");
       if (env.TAKEOFF_LIMITER?.limit) {
         const res = await env.TAKEOFF_LIMITER.limit({ key: addrHash });
@@ -158,6 +159,7 @@ export function createHandler({
     }
 
     if (path === "/v1/forget") {
+      if (!salt) return jsonResponse(503, { ok: false, why: "not_configured" });
       const parsed = await readJsonBody(request);
       if (parsed.error) return jsonResponse(parsed.error, { ok: false, why: parsed.why });
       const install = parsed.data.v === 1 ? checkInstall(parsed.data.install) : null;
@@ -168,6 +170,7 @@ export function createHandler({
     }
 
     if (path === "/v1/send") {
+      if (!salt) return jsonResponse(503, { ok: false, why: "not_configured" });
       const parsed = await readJsonBody(request);
       if (parsed.error) return jsonResponse(parsed.error, { ok: false, why: parsed.why });
       const d = parsed.data;
@@ -200,14 +203,10 @@ export function createHandler({
         const rem = await store.isRemoved(c.realm, c.key);
         if (rem) {
           if (rem.why === "strike" || rem.by_install !== installHash) continue;
+          if (ownedCount >= MAX_CHARS_PER_INSTALL) continue;
           await store.clearRemoved({ realm: c.realm, key: c.key });
         }
-        const exists = await store.hasName(c.realm, c.faction, c.key);
-        if (!exists) {
-          if (ownedCount >= MAX_CHARS_PER_INSTALL) continue;
-          ownedCount += 1;
-        }
-        await store.upsertName({
+        const res = await store.upsertName({
           realm: c.realm,
           faction: c.faction,
           key: c.key,
@@ -215,7 +214,9 @@ export function createHandler({
           role: c.role,
           confirmedDay: today,
           addedBy: installHash,
+          canAdd: ownedCount < MAX_CHARS_PER_INSTALL,
         });
+        if (res?.gained) ownedCount += 1;
       }
 
       const seenLimit = Math.min(seen.length, MAX_SEEN_PER_SEND, Math.max(0, MAX_SEEN_PER_DAY - counts.seen));

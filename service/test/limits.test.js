@@ -4,7 +4,7 @@ import { createHandler } from "../src/routes.js";
 import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt" };
+const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function makeChars(count, prefix = "Alpha") {
   const out = [];
@@ -98,4 +98,90 @@ test("takeoff rate limits 20 per hour per hashed address and never stores raw IP
   const serializedWrites = JSON.stringify(store.writes);
   assert.equal(serializedWrites.includes(ip), false);
   assert.equal(serializedWrites.includes(INSTALL_A), false);
+});
+
+test("stale takeover respects 50-char per-install cap", async () => {
+  const store = createFakeStore();
+  let nowSec = 1765000000;
+  const handler = createHandler({ store, env: ENV, now: () => nowSec });
+  const installB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+  await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [{ name: "Stale Name", realm: "EU-PvE", faction: "H", role: "d" }],
+    }),
+  );
+  const ownerA = store.getName("EU-PvE", "H", "stale name").added_by;
+
+  // Fill install B to 50 names
+  await handler(
+    post("/v1/send", {
+      v: 1,
+      install: installB,
+      chars: makeChars(50, "Bravo"),
+    }),
+  );
+
+  // 31 days later, install B cannot take over Stale Name because B is at the 50-char cap
+  nowSec += 31 * 86400;
+  await handler(
+    post("/v1/send", {
+      v: 1,
+      install: installB,
+      chars: [{ name: "Stale Name", realm: "EU-PvE", faction: "H", role: "r" }],
+    }),
+  );
+  assert.equal(store.getName("EU-PvE", "H", "stale name").added_by, ownerA);
+});
+
+test("missing or short INSTALL_SALT returns 503 not_configured and writes nothing", async () => {
+  for (const badEnv of [{}, { INSTALL_SALT: "short-15-chars!" }]) {
+    const store = createFakeStore();
+    const handler = createHandler({ store, env: badEnv, now: () => 1765091400 });
+
+    const rSend = await handler(
+      post("/v1/send", {
+        v: 1,
+        install: INSTALL_A,
+        chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
+      }),
+    );
+    assert.equal(rSend.status, 503);
+    assert.deepEqual(await rSend.json(), { ok: false, why: "not_configured" });
+
+    const rForget = await handler(post("/v1/forget", { v: 1, install: INSTALL_A }));
+    assert.equal(rForget.status, 503);
+    assert.deepEqual(await rForget.json(), { ok: false, why: "not_configured" });
+
+    const rTakeoff = await handler(
+      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+    );
+    assert.equal(rTakeoff.status, 503);
+    assert.deepEqual(await rTakeoff.json(), { ok: false, why: "not_configured" });
+
+    assert.equal(store.writes.length, 0);
+  }
+
+  // 16-char salt works normally
+  const storeOk = createFakeStore();
+  const handlerOk = createHandler({ store: storeOk, env: { INSTALL_SALT: "0123456789abcdef" }, now: () => 1765091400 });
+  assert.equal(
+    (
+      await handlerOk(
+        post("/v1/send", {
+          v: 1,
+          install: INSTALL_A,
+          chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
+        }),
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await handlerOk(post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }))).status,
+    200,
+  );
+  assert.equal((await handlerOk(post("/v1/forget", { v: 1, install: INSTALL_A }))).status, 200);
 });

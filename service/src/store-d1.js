@@ -12,14 +12,56 @@ export function createD1Store(db) {
     ).run();
 
   return assertStore({
-    async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy }) {
-      await q(
-        "INSERT INTO names (realm, faction, key, name, role, last_open, place, confirmed_day, added_by) " +
-          "VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?) ON CONFLICT(realm, faction, key) DO UPDATE SET " +
-          "name = excluded.name, role = excluded.role, confirmed_day = excluded.confirmed_day, added_by = excluded.added_by",
-        realm, faction, key, name, role, confirmedDay, addedBy,
+    async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy, canAdd = true }) {
+      const prev = await q(
+        "SELECT name, role, confirmed_day, added_by FROM names WHERE realm = ? AND faction = ? AND key = ?",
+        realm, faction, key,
+      ).first();
+      if (!prev) {
+        if (!canAdd) return { changed: false, gained: false };
+        const res = await q(
+          "INSERT INTO names (realm, faction, key, name, role, last_open, place, confirmed_day, added_by) " +
+            "VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?) ON CONFLICT(realm, faction, key) DO UPDATE SET " +
+            "name = excluded.name, role = excluded.role, confirmed_day = excluded.confirmed_day, " +
+            "added_by = CASE WHEN names.confirmed_day < excluded.confirmed_day - 30 THEN excluded.added_by ELSE names.added_by END " +
+            "WHERE names.added_by = excluded.added_by OR names.confirmed_day < excluded.confirmed_day - 30",
+          realm, faction, key, name, role, confirmedDay, addedBy,
+        ).run();
+        if (res?.meta?.changes > 0) {
+          await markDirty(realm, faction);
+          return { changed: true, gained: true };
+        }
+        return { changed: false, gained: false };
+      }
+      if (prev.added_by !== addedBy) {
+        if (prev.confirmed_day >= confirmedDay - 30) {
+          return { changed: false, gained: false };
+        }
+        if (!canAdd) return { changed: false, gained: false };
+        const res = await q(
+          "UPDATE names SET name = ?, role = ?, confirmed_day = ?, added_by = ? " +
+            "WHERE realm = ? AND faction = ? AND key = ? AND confirmed_day < ?",
+          name, role, confirmedDay, addedBy, realm, faction, key, confirmedDay - 30,
+        ).run();
+        if (res?.meta?.changes > 0) {
+          await markDirty(realm, faction);
+          return { changed: true, gained: true };
+        }
+        return { changed: false, gained: false };
+      }
+      if (prev.name === name && prev.role === role && prev.confirmed_day === confirmedDay) {
+        return { changed: false, gained: false };
+      }
+      const res = await q(
+        "UPDATE names SET name = ?, role = ?, confirmed_day = ? " +
+          "WHERE realm = ? AND faction = ? AND key = ? AND added_by = ?",
+        name, role, confirmedDay, realm, faction, key, addedBy,
       ).run();
-      await markDirty(realm, faction);
+      if (res?.meta?.changes > 0) {
+        await markDirty(realm, faction);
+        return { changed: true, gained: false };
+      }
+      return { changed: false, gained: false };
     },
     async markSeen({ realm, faction, key, at, place }) {
       const res = await q(

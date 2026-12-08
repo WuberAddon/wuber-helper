@@ -22,19 +22,54 @@ export function createFakeStore() {
 
   return assertStore({
     writes,
-    async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy }) {
+    async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy, canAdd = true }) {
       const k = nk(realm, faction, key);
       const prev = names.get(k);
+      if (!prev) {
+        if (!canAdd) return { changed: false, gained: false };
+        const row = {
+          realm, faction, key, name, role,
+          last_open: 0,
+          place: 0,
+          confirmed_day: confirmedDay,
+          added_by: addedBy,
+        };
+        names.set(k, row);
+        writes.push({ op: "upsertName", ...row });
+        markDirty(realm, faction);
+        return { changed: true, gained: true };
+      }
+      if (prev.added_by !== addedBy) {
+        if (prev.confirmed_day >= confirmedDay - 30) {
+          return { changed: false, gained: false };
+        }
+        if (!canAdd) return { changed: false, gained: false };
+        const row = {
+          realm, faction, key, name, role,
+          last_open: prev.last_open,
+          place: prev.place,
+          confirmed_day: confirmedDay,
+          added_by: addedBy,
+        };
+        names.set(k, row);
+        writes.push({ op: "upsertName", ...row });
+        markDirty(realm, faction);
+        return { changed: true, gained: true };
+      }
+      if (prev.name === name && prev.role === role && prev.confirmed_day === confirmedDay) {
+        return { changed: false, gained: false };
+      }
       const row = {
         realm, faction, key, name, role,
-        last_open: prev ? prev.last_open : 0,
-        place: prev ? prev.place : 0,
+        last_open: prev.last_open,
+        place: prev.place,
         confirmed_day: confirmedDay,
-        added_by: addedBy,
+        added_by: prev.added_by,
       };
       names.set(k, row);
       writes.push({ op: "upsertName", ...row });
       markDirty(realm, faction);
+      return { changed: true, gained: false };
     },
     async markSeen({ realm, faction, key, at, place }) {
       const row = names.get(nk(realm, faction, key));

@@ -5,7 +5,7 @@ import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt" };
+const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(path, body, headers = {}) {
   return new Request(`https://example.workers.dev${path}`, {

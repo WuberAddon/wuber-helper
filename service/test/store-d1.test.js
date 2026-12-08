@@ -85,3 +85,103 @@ test("every D1 query uses a primary key or an index", async () => {
     }
   }
 });
+
+test("D1 upsertName skips no-op writes, preserves first owner, and allows 30-day stale takeover", async () => {
+  const rows = new Map();
+  const queries = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          queries.push({ sql, args });
+          const s = sql.replace(/\s+/g, " ").trim().toLowerCase();
+          return {
+            async first() {
+              if (s.startsWith("select name, role, confirmed_day, added_by from names")) {
+                const k = `${args[0]}\0${args[1]}\0${args[2]}`;
+                return rows.get(k) || null;
+              }
+              return null;
+            },
+            async all() {
+              return { results: [] };
+            },
+            async run() {
+              if (s.startsWith("insert into names")) {
+                const [realm, faction, key, name, role, confirmedDay, addedBy] = args;
+                const k = `${realm}\0${faction}\0${key}`;
+                rows.set(k, { realm, faction, key, name, role, confirmed_day: confirmedDay, added_by: addedBy });
+                return { success: true, meta: { changes: 1 } };
+              }
+              if (s.startsWith("update names set name = ?, role = ?, confirmed_day = ? where realm = ?")) {
+                const [name, role, confirmedDay, realm, faction, key, addedBy] = args;
+                const k = `${realm}\0${faction}\0${key}`;
+                const cur = rows.get(k);
+                if (cur && cur.added_by === addedBy) {
+                  cur.name = name;
+                  cur.role = role;
+                  cur.confirmed_day = confirmedDay;
+                  return { success: true, meta: { changes: 1 } };
+                }
+                return { success: true, meta: { changes: 0 } };
+              }
+              if (s.startsWith("update names set name = ?, role = ?, confirmed_day = ?, added_by = ? where realm = ?")) {
+                const [name, role, confirmedDay, addedBy, realm, faction, key, cutoff] = args;
+                const k = `${realm}\0${faction}\0${key}`;
+                const cur = rows.get(k);
+                if (cur && cur.confirmed_day < cutoff) {
+                  cur.name = name;
+                  cur.role = role;
+                  cur.confirmed_day = confirmedDay;
+                  cur.added_by = addedBy;
+                  return { success: true, meta: { changes: 1 } };
+                }
+                return { success: true, meta: { changes: 0 } };
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const store = createD1Store(db);
+
+  // First insert: SELECT + INSERT + markDirty
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: 100, addedBy: "h1",
+  });
+  assert.equal(queries.length, 3);
+
+  // Repeat same day/name/role/owner: 1 SELECT only, 0 writes
+  queries.length = 0;
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: 100, addedBy: "h1",
+  });
+  assert.equal(queries.length, 1);
+
+  // Role change by owner: SELECT + UPDATE + markDirty
+  queries.length = 0;
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "c", confirmedDay: 100, addedBy: "h1",
+  });
+  assert.equal(queries.length, 3);
+  assert.equal(rows.get("EU-PvE\0H\0mia farwalker").role, "c");
+
+  // Different owner within 30 days: 1 SELECT only, 0 writes
+  queries.length = 0;
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "r", confirmedDay: 130, addedBy: "h2",
+  });
+  assert.equal(queries.length, 1);
+  assert.equal(rows.get("EU-PvE\0H\0mia farwalker").added_by, "h1");
+
+  // Different owner past 30 days (day 131): SELECT + UPDATE + markDirty
+  queries.length = 0;
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "r", confirmedDay: 131, addedBy: "h2",
+  });
+  assert.equal(queries.length, 3);
+  assert.equal(rows.get("EU-PvE\0H\0mia farwalker").added_by, "h2");
+});
