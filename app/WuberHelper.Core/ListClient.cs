@@ -3,7 +3,12 @@ using System.Text.Json;
 
 namespace WuberHelper.Core;
 
-public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null);
+public sealed record TakenOffEntry(string Name, string Realm, string Faction);
+
+public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null)
+{
+    public IReadOnlyList<TakenOffEntry> TakenOff { get; init; } = TakenOff ?? Array.Empty<TakenOffEntry>();
+}
 
 public sealed class ListClient : IDisposable
 {
@@ -75,14 +80,28 @@ public sealed class ListClient : IDisposable
             using HttpResponseMessage res = await _http.PostAsync(url, content, ct);
             bool ok = res.IsSuccessStatusCode;
             string? why = null;
+            List<TakenOffEntry> takenOff = new();
             try
             {
                 using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
                 if (doc.RootElement.TryGetProperty("ok", out JsonElement okEl) && okEl.ValueKind is JsonValueKind.True or JsonValueKind.False) ok = ok && okEl.GetBoolean();
                 if (doc.RootElement.TryGetProperty("why", out JsonElement whyEl) && whyEl.ValueKind == JsonValueKind.String) why = whyEl.GetString();
+                if (doc.RootElement.TryGetProperty("taken_off", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement item in toEl.EnumerateArray())
+                    {
+                        if (takenOff.Count >= PayloadBuilder.MaxChars) break;
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        string? name = item.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+                        string? realm = item.TryGetProperty("realm", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null;
+                        string? faction = item.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+                        if (!NameValidator.IsValidName(name) || !ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) continue;
+                        takenOff.Add(new TakenOffEntry(name!, realm!, faction!));
+                    }
+                }
             }
             catch (JsonException) { }
-            return new ApiResponse(ok, (int)res.StatusCode, why);
+            return new ApiResponse(ok, (int)res.StatusCode, why, TakenOff: takenOff);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ApiResponse(false, 0, null, ex.Message); }
     }

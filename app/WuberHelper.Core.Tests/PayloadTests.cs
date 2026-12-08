@@ -123,4 +123,78 @@ public sealed class PayloadTests
         Assert.Equal("A", payload.Seen[0].Faction);
         Assert.Equal(0, payload.Seen[0].Place);
     }
+
+    [Fact]
+    public void FitAndSerialize_CapsAt16KB_OffFirstThenCharsThenSeen()
+    {
+        var off = Enumerable.Range(0, 300)
+            .Select(i => new PayloadOff($"Off Longnameplaceholder{Suffix(i)}", "EU-PvE", "H"))
+            .ToList();
+        var chars = Enumerable.Range(0, 50)
+            .Select(i => new PayloadChar($"Char {Suffix(i)}", "EU-PvE", "H", "d"))
+            .ToList();
+        var seen = Enumerable.Range(0, 200)
+            .Select(i => new PayloadSeen($"Seen {Suffix(i)}", "EU-PvE", "H", 1763400000 + i, 0))
+            .ToList();
+
+        var big = new SendPayload(1, "0123456789abcdef0123456789abcdef", chars, off, seen);
+        (SendPayload fitted, string json) = PayloadBuilder.FitAndSerialize(big);
+
+        Assert.True(Encoding.UTF8.GetByteCount(json) <= PayloadBuilder.MaxPayloadBytes);
+        Assert.True(fitted.Off.Count > 0 && fitted.Off.Count < 300);
+        Assert.Empty(fitted.Chars);
+        Assert.Empty(fitted.Seen);
+
+        var smallOff = Enumerable.Range(0, 5)
+            .Select(i => new PayloadOff($"Off {Suffix(i)}", "EU-PvE", "H"))
+            .ToList();
+        var small = new SendPayload(1, "0123456789abcdef0123456789abcdef", chars, smallOff, seen);
+        (SendPayload fittedSmall, string jsonSmall) = PayloadBuilder.FitAndSerialize(small);
+
+        Assert.True(Encoding.UTF8.GetByteCount(jsonSmall) <= PayloadBuilder.MaxPayloadBytes);
+        Assert.Equal(5, fittedSmall.Off.Count);
+        Assert.Equal(50, fittedSmall.Chars.Count);
+        Assert.True(fittedSmall.Seen.Count > 0 && fittedSmall.Seen.Count < 200);
+    }
+
+    [Fact]
+    public void Build_SkipsAmbiguousSightingOnBothFactionsAndUnknownRealmType()
+    {
+        var snap = new AccountSnapshot("ACC", "EU-PvE", [],
+        [
+            new DriverSighting("Both Factions", 1763400000, "EU-PvE", Unlisted: false),
+            new DriverSighting("One Faction", 1763400100, "EU-PvE", Unlisted: false),
+            new DriverSighting("Unknown Realm", 1763400200, "EU-RPPvP", Unlisted: false)
+        ]);
+
+        var held = new Dictionary<(string Realm, string Faction), RealmList>
+        {
+            [("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H",
+            [
+                new ListEntry("Both Factions", "d", 1763300000, 1),
+                new ListEntry("One Faction", "d", 1763300000, 2)
+            ]),
+            [("EU-PvE", "A")] = new RealmList(1, 1765093320, "EU-PvE", "A",
+            [
+                new ListEntry("Both Factions", "d", 1763300000, 1)
+            ])
+        };
+
+        SendPayload payload = PayloadBuilder.Build(snap, new HelperSettings { Install = "0123456789abcdef0123456789abcdef" }, held);
+
+        Assert.Single(payload.Seen);
+        Assert.Equal("One Faction", payload.Seen[0].Name);
+        Assert.Equal("H", payload.Seen[0].Faction);
+    }
+
+    private static string Suffix(int i)
+    {
+        Span<char> buf = stackalloc char[4];
+        for (int p = 3; p >= 0; p--)
+        {
+            buf[p] = (char)('a' + (i % 26));
+            i /= 26;
+        }
+        return new string(buf);
+    }
 }

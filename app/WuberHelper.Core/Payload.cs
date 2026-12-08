@@ -6,7 +6,12 @@ namespace WuberHelper.Core;
 
 public sealed record ListEntry(string Name, string Role, long LastHeard, int Place);
 public sealed record RealmList(int V, long Made, string Realm, string Faction, IReadOnlyList<ListEntry> Names);
-public sealed record PayloadChar([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction, [property: JsonPropertyName("role")] string Role);
+public sealed record PayloadChar(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("realm")] string Realm,
+    [property: JsonPropertyName("faction")] string Faction,
+    [property: JsonPropertyName("role")] string Role,
+    [property: JsonPropertyName("relist"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Relist = false);
 public sealed record PayloadOff([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction);
 public sealed record PayloadSeen([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("place")] int Place);
 public sealed record SendPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("chars")] IReadOnlyList<PayloadChar> Chars, [property: JsonPropertyName("off")] IReadOnlyList<PayloadOff> Off, [property: JsonPropertyName("seen")] IReadOnlyList<PayloadSeen> Seen);
@@ -34,15 +39,34 @@ public static class PayloadBuilder
             bool hasSnap = listMeByChar.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool listMe);
             if (c.Ticked && (!hasSnap || listMe))
             {
-                if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role));
+                if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite));
             }
             else if ((c.Ticked && hasSnap && !listMe) || (!c.Ticked && c.WasListed)) off.Add(new(c.Name, c.Realm, c.Faction));
         }
 
         Dictionary<(string Realm, string NameLower), (string Faction, string Name)> heldLookup = new();
+        HashSet<(string Realm, string NameLower)> ambiguous = new();
         foreach (((string realm, string faction), RealmList list) in heldLists)
-            if (ListRules.IsValidRealmType(realm) && ListRules.IsValidFaction(faction))
-                foreach (ListEntry e in list.Names) heldLookup.TryAdd((realm, e.Name.ToLowerInvariant()), (faction, e.Name));
+        {
+            if (!ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) continue;
+            foreach (ListEntry e in list.Names)
+            {
+                var key = (realm, e.Name.ToLowerInvariant());
+                if (ambiguous.Contains(key)) continue;
+                if (heldLookup.TryGetValue(key, out var existing))
+                {
+                    if (existing.Faction != faction)
+                    {
+                        heldLookup.Remove(key);
+                        ambiguous.Add(key);
+                    }
+                }
+                else
+                {
+                    heldLookup[key] = (faction, e.Name);
+                }
+            }
+        }
 
         Dictionary<(string NameLower, string Realm, string Faction), PayloadSeen> seenMap = new();
         foreach (DriverSighting s in snapList.SelectMany(x => x.Sightings))
@@ -55,17 +79,39 @@ public static class PayloadBuilder
         return new(1, settings.Install, chars, off, seenMap.Values.OrderByDescending(x => x.At).ThenBy(x => x.Name, StringComparer.Ordinal).Take(MaxSeen).ToList());
     }
 
-    public static string Serialize(SendPayload payload)
+    public static (SendPayload Fitted, string Json) FitAndSerialize(SendPayload payload)
     {
-        string json = JsonSerializer.Serialize(payload);
-        List<PayloadSeen>? trimmed = null;
-        while (Encoding.UTF8.GetByteCount(json) > MaxPayloadBytes && (trimmed ??= payload.Seen.ToList()).Count > 0)
+        List<PayloadOff> off = new();
+        List<PayloadChar> chars = new();
+        List<PayloadSeen> seen = new();
+        SendPayload current = payload with { Off = off, Chars = chars, Seen = seen };
+        string json = JsonSerializer.Serialize(current);
+
+        foreach (PayloadOff o in payload.Off)
         {
-            trimmed.RemoveAt(trimmed.Count - 1);
-            json = JsonSerializer.Serialize(payload with { Seen = trimmed });
+            off.Add(o);
+            string candidate = JsonSerializer.Serialize(current);
+            if (Encoding.UTF8.GetByteCount(candidate) <= MaxPayloadBytes) json = candidate;
+            else { off.RemoveAt(off.Count - 1); return (current, json); }
         }
-        return json;
+        foreach (PayloadChar c in payload.Chars)
+        {
+            chars.Add(c);
+            string candidate = JsonSerializer.Serialize(current);
+            if (Encoding.UTF8.GetByteCount(candidate) <= MaxPayloadBytes) json = candidate;
+            else { chars.RemoveAt(chars.Count - 1); return (current, json); }
+        }
+        foreach (PayloadSeen s in payload.Seen)
+        {
+            seen.Add(s);
+            string candidate = JsonSerializer.Serialize(current);
+            if (Encoding.UTF8.GetByteCount(candidate) <= MaxPayloadBytes) json = candidate;
+            else { seen.RemoveAt(seen.Count - 1); return (current, json); }
+        }
+        return (current, json);
     }
+
+    public static string Serialize(SendPayload payload) => FitAndSerialize(payload).Json;
 
     public static string SerializeForget(ForgetPayload payload) => JsonSerializer.Serialize(payload);
 }

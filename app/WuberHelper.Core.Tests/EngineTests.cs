@@ -156,4 +156,176 @@ public sealed class EngineTests
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task StageA_TakenOffOnSite_UnticksAndOrdinarySendDoesNotRelist_RetickSendsRelist()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        try
+        {
+            Queue<string> postAnswers = new([
+                """{"ok":true}""",
+                """{"ok":true,"taken_off":[{"name":"Mia Farwalker","realm":"EU-PvE","faction":"H"}]}""",
+                """{"ok":true}""",
+                """{"ok":true}""",
+                """{"ok":true}"""
+            ]);
+            var handler = new ScriptedSendHandler(postAnswers);
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            // 1. Initial send lists Mia
+            await engine.SyncAsync(snaps, game, 16001);
+            Assert.True(settings.Characters[0].Ticked);
+            Assert.True(settings.Characters[0].WasListed);
+            Assert.False(settings.Characters[0].TakenOffOnSite);
+
+            // 2. Service answers with taken_off: [Mia] -> unticks, sets TakenOffOnSite, saves settings
+            await engine.SyncAsync(snaps, game, 16001);
+            Assert.False(settings.Characters[0].Ticked);
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.True(settings.Characters[0].TakenOffOnSite);
+            HelperSettings reloaded = HelperSettings.Load(settingsPath);
+            Assert.False(reloaded.Characters[0].Ticked);
+            Assert.True(reloaded.Characters[0].TakenOffOnSite);
+
+            // 3. Next ordinary send carries no Mia in chars and no Mia in off
+            await engine.SyncAsync(snaps, game, 16001);
+            string thirdBody = handler.PostBodies[2];
+            using (var doc = System.Text.Json.JsonDocument.Parse(thirdBody))
+            {
+                Assert.Empty(doc.RootElement.GetProperty("chars").EnumerateArray());
+                Assert.Empty(doc.RootElement.GetProperty("off").EnumerateArray());
+            }
+
+            // 4. Player ticks Mia again -> next send carries Mia with relist: true
+            settings.Characters[0].Ticked = true;
+            await engine.SyncAsync(snaps, game, 16001);
+            string fourthBody = handler.PostBodies[3];
+            using (var doc = System.Text.Json.JsonDocument.Parse(fourthBody))
+            {
+                var chars = doc.RootElement.GetProperty("chars").EnumerateArray().ToList();
+                Assert.Single(chars);
+                Assert.Equal("Mia Farwalker", chars[0].GetProperty("name").GetString());
+                Assert.True(chars[0].GetProperty("relist").GetBoolean());
+            }
+            Assert.False(settings.Characters[0].TakenOffOnSite);
+            Assert.True(settings.Characters[0].WasListed);
+
+            // 5. Send after that carries Mia without relist
+            await engine.SyncAsync(snaps, game, 16001);
+            string fifthBody = handler.PostBodies[4];
+            using (var doc = System.Text.Json.JsonDocument.Parse(fifthBody))
+            {
+                var chars = doc.RootElement.GetProperty("chars").EnumerateArray().ToList();
+                Assert.Single(chars);
+                Assert.False(chars[0].TryGetProperty("relist", out _));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Sync_TakenOffNameNotInSend_ChangesNothing()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        settings.Characters[0].Ticked = false;
+        settings.Characters[0].WasListed = false;
+        try
+        {
+            var handler = new ScriptedSendHandler(new Queue<string>([
+                """{"ok":true,"taken_off":[{"name":"Mia Farwalker","realm":"EU-PvE","faction":"H"}]}"""
+            ]));
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, Path.Combine(temp, "settings.json"));
+
+            await engine.SyncAsync(snaps, game, 16001);
+
+            Assert.False(settings.Characters[0].Ticked);
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.False(settings.Characters[0].TakenOffOnSite);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Sync_OffLeftOutOf16KBStaysWasListedTrue_SentOffBecomesFalse()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "wuber-off16k-" + Guid.NewGuid().ToString("N"));
+        string game = Path.Combine(temp, "game");
+        Directory.CreateDirectory(game);
+        try
+        {
+            var settings = new HelperSettings
+            {
+                Install = "0123456789abcdef0123456789abcdef",
+                GameFolder = game,
+                Characters = Enumerable.Range(0, 300)
+                    .Select(i => new CharacterChoice { Name = $"Off Longnameplaceholder{Suffix(i)}", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = false, WasListed = true })
+                    .ToList()
+            };
+            var handler = new ScriptedSendHandler(new Queue<string>(["""{"ok":true}""", """{"ok":true}"""]));
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, Path.Combine(temp, "settings.json"));
+
+            await engine.SyncAsync([], game, 16001);
+
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.True(settings.Characters[299].WasListed);
+
+            await engine.SyncAsync([], game, 16001);
+            Assert.False(settings.Characters[299].WasListed);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    private sealed class ScriptedSendHandler(Queue<string> postAnswers) : HttpMessageHandler
+    {
+        public List<string> PostBodies { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/v1/send")
+            {
+                PostBodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+                string answer = postAnswers.Count > 0 ? postAnswers.Dequeue() : """{"ok":true}""";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(answer, Encoding.UTF8, "application/json")
+                };
+            }
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/EU-PvE/H.json", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"v":1,"made":1765093320,"realm":"EU-PvE","faction":"H","names":[]}""", Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+    }
+
+    private static string Suffix(int i)
+    {
+        Span<char> buf = stackalloc char[4];
+        for (int p = 3; p >= 0; p--)
+        {
+            buf[p] = (char)('a' + (i % 26));
+            i /= 26;
+        }
+        return new string(buf);
+    }
 }

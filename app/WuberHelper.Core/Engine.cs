@@ -12,19 +12,35 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
         if (settings.Paused) return false;
-        SendPayload payload = PayloadBuilder.Build(snapshots, settings, _heldLists);
-        string json = PayloadBuilder.Serialize(payload);
+        (SendPayload payload, string json) = PayloadBuilder.FitAndSerialize(PayloadBuilder.Build(snapshots, settings, _heldLists));
         ApiResponse res = await client.SendAsync(json, ct);
         sendLog.Append(_clock(), res.StatusCode, json);
         if (res.Ok)
         {
             var sentSet = payload.Chars.Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
             var offSet = payload.Off.Select(o => (o.Name.ToLowerInvariant(), o.Realm, o.Faction)).ToHashSet();
+            var takenOffSet = res.TakenOff.Select(t => (t.Name.ToLowerInvariant(), t.Realm, t.Faction)).ToHashSet();
             foreach (CharacterChoice ch in settings.Characters)
             {
                 var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
-                if (sentSet.Contains(k)) ch.WasListed = true;
-                else if (offSet.Contains(k)) ch.WasListed = false;
+                if (sentSet.Contains(k))
+                {
+                    if (takenOffSet.Contains(k))
+                    {
+                        ch.Ticked = false;
+                        ch.WasListed = false;
+                        ch.TakenOffOnSite = true;
+                    }
+                    else
+                    {
+                        ch.WasListed = true;
+                        ch.TakenOffOnSite = false;
+                    }
+                }
+                else if (offSet.Contains(k))
+                {
+                    ch.WasListed = false;
+                }
             }
             if (settingsPath is not null) settings.Save(settingsPath);
         }

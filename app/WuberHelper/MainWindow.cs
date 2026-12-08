@@ -152,7 +152,11 @@ public sealed class MainWindow : ThemedForm
             bool listMe = !listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) || lm;
             string fac = c.Faction == "A" ? "Alliance" : "Horde";
             string role = c.Role switch { "d" => "Driver", "c" => "Clicker", _ => "Rider" };
-            string status = !listMe ? "\"List me\" is off in Wuber" : (c.WasListed ? "On the list" : "Not on the list");
+            string status = !listMe
+                ? "\"List me\" is off in Wuber"
+                : (c.WasListed
+                    ? "On the list"
+                    : (c.TakenOffOnSite && !c.Ticked ? "Taken off on wuber.io. Tick to list again." : "Not on the list"));
 
             var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Margin = new Padding(0, 3, 14, 3) };
             bool reverting = false;
@@ -186,6 +190,7 @@ public sealed class MainWindow : ThemedForm
                 : (c.WasListed
                     ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#2D2610"), WuberTheme.Gold, ColorTranslator.FromHtml("#4D4020"))
                     : WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#1B1B2A"), WuberTheme.Muted, WuberTheme.Iron));
+            statusTag.Name = $"statusTag_{c.Name}";
             statusTag.Margin = new Padding(0, 3, 0, 3);
 
             _charsTable.Controls.Add(cb, 0, row);
