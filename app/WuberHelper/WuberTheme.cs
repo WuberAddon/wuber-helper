@@ -15,6 +15,8 @@ internal static class WuberTheme
     public static readonly Color Iron = ColorTranslator.FromHtml("#2A2A3A");
     public static readonly Color IronHi = ColorTranslator.FromHtml("#3B3B4F");
     public static readonly Color Brass = ColorTranslator.FromHtml("#5C4B22");
+    public static readonly Color WindowBorderGold = ColorTranslator.FromHtml("#D6AA50");
+    internal const int WindowBorderGoldColorRef = 0x0050AAD6;
     public static readonly Color Gold = ColorTranslator.FromHtml("#F9C53E");
     public static readonly Color GoldHover = ColorTranslator.FromHtml("#FFD257");
     public static readonly Color GoldLip = ColorTranslator.FromHtml("#7A5A0A");
@@ -81,6 +83,8 @@ internal static class WuberTheme
         b.FlatAppearance.BorderSize = 1;
         b.FlatAppearance.BorderColor = GoldLip;
         b.FlatAppearance.MouseOverBackColor = GoldHover;
+        b.FontChanged += (_, _) => SizeButton(b, height);
+        b.TextChanged += (_, _) => SizeButton(b, height);
         SizeButton(b, height);
     }
 
@@ -94,14 +98,16 @@ internal static class WuberTheme
         b.FlatAppearance.BorderSize = 1;
         b.FlatAppearance.BorderColor = IronHi;
         b.FlatAppearance.MouseOverBackColor = Panel2Bg;
+        b.FontChanged += (_, _) => SizeButton(b, height);
+        b.TextChanged += (_, _) => SizeButton(b, height);
         SizeButton(b, height);
     }
 
     public static void SizeButton(Button b, int height = 34)
     {
         b.AutoSize = false;
-        int w = TextRenderer.MeasureText(b.Text, b.Font).Width + 28;
-        b.Size = new Size(w, height);
+        Size sz = TextRenderer.MeasureText(b.Text, b.Font);
+        b.Size = new Size(sz.Width + 28, Math.Max(height, sz.Height + 12));
     }
 
     public static TagLabel CreateTag(string text, Color bg, Color fg, Color border) => new(text, bg, fg, border);
@@ -168,6 +174,8 @@ internal sealed class DarkCheckBox : CheckBox
 
 internal sealed class DarkComboBox : ComboBox
 {
+    private int _minWidth = 96;
+
     public DarkComboBox()
     {
         DropDownStyle = ComboBoxStyle.DropDownList;
@@ -176,6 +184,26 @@ internal sealed class DarkComboBox : ComboBox
         BackColor = WuberTheme.InputBg;
         ForeColor = WuberTheme.Text;
         ItemHeight = 20;
+    }
+
+    public void SizeToItems(int minWidth = 96)
+    {
+        _minWidth = minWidth;
+        int maxW = 0;
+        foreach (object? item in Items)
+        {
+            int w = TextRenderer.MeasureText(item?.ToString() ?? string.Empty, Font).Width;
+            if (w > maxW) maxW = w;
+        }
+        int textH = TextRenderer.MeasureText("Ag", Font).Height;
+        ItemHeight = Math.Max(20, textH + 4);
+        Width = Math.Max(minWidth, maxW + 34);
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        SizeToItems(_minWidth);
     }
 
     protected override void OnDrawItem(DrawItemEventArgs e)
@@ -264,7 +292,8 @@ internal sealed class LampBadge : Control
     public LampBadge()
     {
         DoubleBuffered = true;
-        Size = new Size(106, 24);
+        Size sz = TextRenderer.MeasureText("CONNECTED", WuberTheme.EyebrowFont);
+        Size = new Size(Math.Max(106, sz.Width + 30), Math.Max(24, sz.Height + 10));
     }
 
     internal void SetPaused(bool paused)
@@ -426,10 +455,24 @@ public class ThemedForm : Form
     private const int WS_MINIMIZEBOX = 0x00020000;
     private const int WM_NCLBUTTONDOWN = 0x00A1;
     private const int WM_NCLBUTTONDBLCLK = 0x00A3;
+    private const int WM_GETMINMAXINFO = 0x0024;
     private const int HTCAPTION = 0x0002;
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWCP_ROUND = 2;
     private const int DWMWA_BORDER_COLOR = 34;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
 
     private readonly TableLayoutPanel _shell;
     private readonly TableLayoutPanel _titleGrid;
@@ -466,6 +509,7 @@ public class ThemedForm : Form
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = true;
         MaximizeBox = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(1);
@@ -476,7 +520,9 @@ public class ThemedForm : Form
         TitleBar = new Panel
         {
             Name = "titleBar",
-            Height = 34,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(0, 34),
             Dock = DockStyle.Fill,
             BackColor = WuberTheme.HeaderBg,
             Margin = new Padding(0)
@@ -519,6 +565,7 @@ public class ThemedForm : Form
         };
         minimiseButton.FlatAppearance.BorderSize = 0;
         minimiseButton.FlatAppearance.MouseOverBackColor = WuberTheme.Panel2Bg;
+        minimiseButton.FontChanged += (_, _) => SizeCaptionButton(minimiseButton);
         minimiseButton.Click += (_, _) => WindowState = FormWindowState.Minimized;
 
         closeButton = new Button
@@ -537,11 +584,14 @@ public class ThemedForm : Form
         };
         closeButton.FlatAppearance.BorderSize = 0;
         closeButton.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#6E1E2A");
+        closeButton.FontChanged += (_, _) => SizeCaptionButton(closeButton);
         closeButton.Click += (_, _) => Close();
         CancelButton = closeButton;
 
         _titleGrid = new TableLayoutPanel
         {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Dock = DockStyle.Fill,
             ColumnCount = 4,
             RowCount = 1,
@@ -592,7 +642,22 @@ public class ThemedForm : Form
         _shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _shell.Controls.Add(TitleBar, 0, 0);
         _shell.Controls.Add(ContentHost, 0, 1);
+        _shell.SizeChanged += (_, _) => EnsureClientFitsShell();
         Controls.Add(_shell);
+    }
+
+    private static void SizeCaptionButton(Button b)
+    {
+        Size sz = TextRenderer.MeasureText(b.Text, b.Font);
+        b.Size = new Size(Math.Max(36, sz.Width + 20), Math.Max(33, sz.Height + 12));
+    }
+
+    private void EnsureClientFitsShell()
+    {
+        int needW = _shell.Width + Padding.Horizontal;
+        int needH = _shell.Height + Padding.Vertical;
+        if (ClientSize.Width < needW || ClientSize.Height < needH)
+            ClientSize = new Size(Math.Max(ClientSize.Width, needW), Math.Max(ClientSize.Height, needH));
     }
 
     protected void SetContent(Control content)
@@ -634,13 +699,14 @@ public class ThemedForm : Form
         int borderHr = -1;
         try { int round = DWMWCP_ROUND; roundHr = _setDwmAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int)); }
         catch { }
-        try { int border = 0x00224B5C; borderHr = _setDwmAttribute(Handle, DWMWA_BORDER_COLOR, ref border, sizeof(int)); }
+        try { int border = WuberTheme.WindowBorderGoldColorRef; borderHr = _setDwmAttribute(Handle, DWMWA_BORDER_COLOR, ref border, sizeof(int)); }
         catch { }
 
         bool dwmHandlesBorder = roundHr == 0 && borderHr == 0;
         PaintsSquareBorder = !dwmHandlesBorder;
         Padding = dwmHandlesBorder ? new Padding(0) : new Padding(1);
         _shell.Location = dwmHandlesBorder ? new Point(0, 0) : new Point(1, 1);
+        EnsureClientFitsShell();
         Invalidate();
     }
 
@@ -648,13 +714,25 @@ public class ThemedForm : Form
     {
         base.OnPaint(e);
         if (!PaintsSquareBorder) return;
-        using var pen = new Pen(WuberTheme.Brass, 1f);
+        using var pen = new Pen(WuberTheme.WindowBorderGold, 1f);
         e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
     }
 
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_NCLBUTTONDBLCLK) return;
+        if (m.Msg == WM_GETMINMAXINFO && m.LParam != IntPtr.Zero)
+        {
+            base.WndProc(ref m);
+            MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(m.LParam);
+            Size needed = _shell.PreferredSize;
+            int minW = needed.Width + Padding.Horizontal + 64;
+            int minH = needed.Height + Padding.Vertical + 64;
+            if (mmi.ptMaxTrackSize.X < minW) mmi.ptMaxTrackSize.X = minW;
+            if (mmi.ptMaxTrackSize.Y < minH) mmi.ptMaxTrackSize.Y = minH;
+            Marshal.StructureToPtr(mmi, m.LParam, true);
+            return;
+        }
         base.WndProc(ref m);
     }
 }

@@ -243,27 +243,40 @@ public sealed class WindowTests
         });
     }
 
+    private static string DescribeControl(Control c) =>
+        string.IsNullOrEmpty(c.Name) ? $"{c.GetType().Name}('{c.Text}')" : c.Name;
+
+    private static void ApplyFallbackFont(Control root, float scale)
+    {
+        root.Font = new Font("Arial", root.Font.Size * scale, root.Font.Style);
+        foreach (Control child in root.Controls)
+        {
+            ApplyFallbackFont(child, scale);
+        }
+    }
+
     private static void AssertNoControlsClipped(Control container)
     {
         foreach (Control c in container.Controls)
         {
             if (!c.Visible) continue;
-            Assert.True(c.Left >= 0 && c.Top >= 0, $"Control '{c.Name}'/'{c.Text}' starts outside parent ({c.Left},{c.Top})");
-            Assert.True(c.Right <= container.ClientSize.Width + 1, $"Control '{c.Name}'/'{c.Text}' right {c.Right} exceeds parent width {container.ClientSize.Width}");
-            Assert.True(c.Bottom <= container.ClientSize.Height + 1, $"Control '{c.Name}'/'{c.Text}' bottom {c.Bottom} exceeds parent height {container.ClientSize.Height}");
+            string who = DescribeControl(c);
+            Assert.True(c.Left >= 0 && c.Top >= 0, $"Control '{who}' starts outside parent ({c.Left},{c.Top})");
+            Assert.True(c.Right <= container.ClientSize.Width + 1, $"Control '{who}' right {c.Right} exceeds parent width {container.ClientSize.Width}");
+            Assert.True(c.Bottom <= container.ClientSize.Height + 1, $"Control '{who}' bottom {c.Bottom} exceeds parent height {container.ClientSize.Height}");
 
             if (c is Label lbl && !string.IsNullOrEmpty(lbl.Text))
             {
-                Assert.True(lbl.Width >= lbl.PreferredSize.Width, $"Label '{lbl.Text}' width {lbl.Width} < preferred {lbl.PreferredSize.Width}");
+                Assert.True(lbl.Width >= lbl.PreferredSize.Width, $"Label '{who}' width {lbl.Width} < preferred {lbl.PreferredSize.Width}");
             }
             else if (c is Button btn && !string.IsNullOrEmpty(btn.Text))
             {
                 Size measured = TextRenderer.MeasureText(btn.Text, btn.Font, Size.Empty, TextFormatFlags.NoPadding);
-                Assert.True(btn.ClientSize.Width >= measured.Width, $"Button '{btn.Text}' width {btn.ClientSize.Width} < measured {measured.Width}");
+                Assert.True(btn.ClientSize.Width >= measured.Width, $"Button '{who}' width {btn.ClientSize.Width} < measured {measured.Width}");
             }
             else if (c is CheckBox chk && !string.IsNullOrEmpty(chk.Text))
             {
-                Assert.True(chk.Width >= chk.PreferredSize.Width, $"CheckBox '{chk.Text}' width {chk.Width} < preferred {chk.PreferredSize.Width}");
+                Assert.True(chk.Width >= chk.PreferredSize.Width, $"CheckBox '{who}' width {chk.Width} < preferred {chk.PreferredSize.Width}");
             }
 
             if (c.HasChildren) AssertNoControlsClipped(c);
@@ -280,6 +293,7 @@ public sealed class WindowTests
             ShowOffScreen(form100);
             Application.DoEvents();
             AssertNoControlsClipped(form100);
+            AssertContentMarginsAtLeast20Px(form100);
 
             using var form150 = new FirstRunWindow(engine);
             form150.SuspendLayout();
@@ -289,6 +303,16 @@ public sealed class WindowTests
             ShowOffScreen(form150);
             Application.DoEvents();
             AssertNoControlsClipped(form150);
+            AssertContentMarginsAtLeast20Px(form150);
+
+            using var formWide = new FirstRunWindow(engine);
+            formWide.SuspendLayout();
+            ApplyFallbackFont(formWide, 1.15f);
+            formWide.ResumeLayout(true);
+            ShowOffScreen(formWide);
+            Application.DoEvents();
+            AssertNoControlsClipped(formWide);
+            AssertContentMarginsAtLeast20Px(formWide);
         });
     }
 
@@ -312,6 +336,7 @@ public sealed class WindowTests
             ShowOffScreen(form100);
             Application.DoEvents();
             AssertNoControlsClipped(form100);
+            AssertContentMarginsAtLeast20Px(form100);
 
             using var form150 = new MainWindow(engine, new FakeStartupRegistry());
             form150.SuspendLayout();
@@ -321,6 +346,16 @@ public sealed class WindowTests
             ShowOffScreen(form150);
             Application.DoEvents();
             AssertNoControlsClipped(form150);
+            AssertContentMarginsAtLeast20Px(form150);
+
+            using var formWide = new MainWindow(engine, new FakeStartupRegistry());
+            formWide.SuspendLayout();
+            ApplyFallbackFont(formWide, 1.15f);
+            formWide.ResumeLayout(true);
+            ShowOffScreen(formWide);
+            Application.DoEvents();
+            AssertNoControlsClipped(formWide);
+            AssertContentMarginsAtLeast20Px(formWide);
         });
     }
 
@@ -462,10 +497,11 @@ public sealed class WindowTests
                 origin.Offset(cur.Location);
 
             Rectangle r = new(origin, leaf.Size);
-            Assert.True(r.Left >= 20, $"Control '{leaf.Name}'/'{leaf.Text}' left {r.Left} < 20");
-            Assert.True(r.Top >= titleBottom + 20, $"Control '{leaf.Name}'/'{leaf.Text}' top {r.Top} < {titleBottom + 20}");
-            Assert.True(form.ClientSize.Width - r.Right >= 20, $"Control '{leaf.Name}'/'{leaf.Text}' right margin {form.ClientSize.Width - r.Right} < 20");
-            Assert.True(form.ClientSize.Height - r.Bottom >= 20, $"Control '{leaf.Name}'/'{leaf.Text}' bottom margin {form.ClientSize.Height - r.Bottom} < 20");
+            string who = DescribeControl(leaf);
+            Assert.True(r.Left >= 20, $"Control '{who}' left {r.Left} < 20");
+            Assert.True(r.Top >= titleBottom + 20, $"Control '{who}' top {r.Top} < {titleBottom + 20}");
+            Assert.True(form.ClientSize.Width - r.Right >= 20, $"Control '{who}' right margin {form.ClientSize.Width - r.Right} < 20");
+            Assert.True(form.ClientSize.Height - r.Bottom >= 20, $"Control '{who}' bottom margin {form.ClientSize.Height - r.Bottom} < 20");
         }
     }
 
@@ -547,12 +583,12 @@ public sealed class WindowTests
                     Application.DoEvents();
 
                     Assert.Equal(2, seen[33]);
-                    Assert.Equal(0x00224B5C, seen[34]);
+                    Assert.Equal(WuberTheme.WindowBorderGoldColorRef, seen[34]);
                     Assert.False(accepted.PaintsSquareBorder);
 
                     using var bmp = new Bitmap(accepted.ClientSize.Width, accepted.ClientSize.Height);
                     accepted.DrawToBitmap(bmp, new Rectangle(0, 0, accepted.ClientSize.Width, accepted.ClientSize.Height));
-                    Assert.NotEqual(WuberTheme.Brass.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
+                    Assert.NotEqual(WuberTheme.WindowBorderGold.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
                 }
 
                 using (ThemedForm refused = create())
@@ -565,7 +601,7 @@ public sealed class WindowTests
 
                     using var bmp = new Bitmap(refused.ClientSize.Width, refused.ClientSize.Height);
                     refused.DrawToBitmap(bmp, new Rectangle(0, 0, refused.ClientSize.Width, refused.ClientSize.Height));
-                    Assert.Equal(WuberTheme.Brass.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
+                    Assert.Equal(WuberTheme.WindowBorderGold.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
                 }
             }
         });

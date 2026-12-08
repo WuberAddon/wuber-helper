@@ -102,13 +102,15 @@ public sealed class FirstRunWindow : ThemedForm
                 WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
             realmCtrl.Margin = new Padding(0, 4, 14, 4);
 
-            var fac = new DarkComboBox { Width = 96, Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 12, 4) };
+            var fac = new DarkComboBox { Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 12, 4) };
             fac.Items.AddRange(["Horde", "Alliance"]);
             fac.SelectedIndex = 0;
+            fac.SizeToItems(96);
 
-            var role = new DarkComboBox { Width = 96, Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 0, 4) };
+            var role = new DarkComboBox { Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 0, 4) };
             role.Items.AddRange(["Driver", "Rider", "Clicker"]);
             role.SelectedIndex = ch.WasDriver ? 0 : 1;
+            role.SizeToItems(96);
 
             _rowsPanel.Controls.Add(cb, 0, rowIdx);
             _rowsPanel.Controls.Add(realmCtrl, 1, rowIdx);
