@@ -1094,6 +1094,24 @@ public sealed class WindowTests
         });
     }
 
+    [Fact]
+    public void MainWindow_OpenWebsiteButton_OpensHelperPage()
+    {
+        RunSta(() =>
+        {
+            Assert.Equal("https://wuber.io/helper/", MainWindow.WebsiteUrl);
+            FakeEngine engine = CreateFirstRunEngine();
+            string? opened = null;
+            using var form = new MainWindow(engine, new FakeStartupRegistry(), openUrl: u => opened = u);
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            form.websiteButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal("https://wuber.io/helper/", opened);
+        });
+    }
+
     private static IEnumerable<Control> GetAllControls(Control root)
     {
         foreach (Control c in root.Controls)

@@ -6,6 +6,7 @@ namespace WuberHelper;
 public sealed class MainWindow : ThemedForm
 {
     internal const int HeaderLogoLogicalPx = 56;
+    internal const string WebsiteUrl = "https://wuber.io/helper/";
     private readonly IHelperEngine _engine;
     private readonly IStartupRegistry _startup;
     private readonly Func<string, bool> _confirm;
@@ -64,7 +65,7 @@ public sealed class MainWindow : ThemedForm
             await _engine.ForgetAsync();
             RefreshView();
         };
-        websiteButton.Click += (_, _) => _openUrl("https://wuber.io/");
+        websiteButton.Click += (_, _) => _openUrl(WebsiteUrl);
         seeSentButton.Click += (_, _) => ShowSendLog();
 
         var titleLbl = new Label { Text = "Wuber Helper 1.0.0", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 2), Anchor = AnchorStyles.Left };
