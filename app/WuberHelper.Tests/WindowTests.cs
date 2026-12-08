@@ -521,4 +521,53 @@ public sealed class WindowTests
             AssertContentMarginsAtLeast20Px(main150);
         });
     }
+
+    [Fact]
+    public void BothWindows_DwmBorderAcceptedSkipsPaintedBorder_RefusedKeepsPaintedBorder()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            Func<ThemedForm>[] factories = [
+                () => new FirstRunWindow(engine),
+                () => new MainWindow(engine, new FakeStartupRegistry())
+            ];
+
+            foreach (Func<ThemedForm> create in factories)
+            {
+                using (ThemedForm accepted = create())
+                {
+                    var seen = new Dictionary<int, int>();
+                    accepted.SetDwmAttributeSetterForTest((IntPtr _, int attr, ref int val, int _) =>
+                    {
+                        seen[attr] = val;
+                        return 0;
+                    });
+                    ShowOffScreen(accepted);
+                    Application.DoEvents();
+
+                    Assert.Equal(2, seen[33]);
+                    Assert.Equal(0x00224B5C, seen[34]);
+                    Assert.False(accepted.PaintsSquareBorder);
+
+                    using var bmp = new Bitmap(accepted.ClientSize.Width, accepted.ClientSize.Height);
+                    accepted.DrawToBitmap(bmp, new Rectangle(0, 0, accepted.ClientSize.Width, accepted.ClientSize.Height));
+                    Assert.NotEqual(WuberTheme.Brass.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
+                }
+
+                using (ThemedForm refused = create())
+                {
+                    refused.SetDwmAttributeSetterForTest((IntPtr _, int _, ref int _, int _) => unchecked((int)0x80070057));
+                    ShowOffScreen(refused);
+                    Application.DoEvents();
+
+                    Assert.True(refused.PaintsSquareBorder);
+
+                    using var bmp = new Bitmap(refused.ClientSize.Width, refused.ClientSize.Height);
+                    refused.DrawToBitmap(bmp, new Rectangle(0, 0, refused.ClientSize.Width, refused.ClientSize.Height));
+                    Assert.Equal(WuberTheme.Brass.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
+                }
+            }
+        });
+    }
 }

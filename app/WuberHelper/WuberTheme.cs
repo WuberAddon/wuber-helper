@@ -420,6 +420,8 @@ internal sealed class PortalControl : Control
 
 public class ThemedForm : Form
 {
+    internal delegate int DwmAttributeSetter(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     private const int CS_DROPSHADOW = 0x00020000;
     private const int WS_MINIMIZEBOX = 0x00020000;
     private const int WM_NCLBUTTONDOWN = 0x00A1;
@@ -433,11 +435,15 @@ public class ThemedForm : Form
     private readonly TableLayoutPanel _titleGrid;
     private readonly PictureBox _titleCrest;
     private readonly Label _titleLabel;
+    private DwmAttributeSetter _setDwmAttribute = WuberTheme.DwmSetWindowAttribute;
     private bool _useManagedDragForTest;
     private bool _managedDragging;
     private Point _managedDragStart;
 
+    public bool PaintsSquareBorder { get; private set; } = true;
+
     internal void EnableManagedDragForTest(bool enabled) => _useManagedDragForTest = enabled;
+    internal void SetDwmAttributeSetterForTest(DwmAttributeSetter setter) => _setDwmAttribute = setter;
 
     public Panel TitleBar { get; }
     public TableLayoutPanel ContentHost { get; }
@@ -624,15 +630,24 @@ public class ThemedForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        try { int round = DWMWCP_ROUND; _ = WuberTheme.DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int)); }
+        int roundHr = -1;
+        int borderHr = -1;
+        try { int round = DWMWCP_ROUND; roundHr = _setDwmAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int)); }
         catch { }
-        try { int border = 0x00224B5C; _ = WuberTheme.DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref border, sizeof(int)); }
+        try { int border = 0x00224B5C; borderHr = _setDwmAttribute(Handle, DWMWA_BORDER_COLOR, ref border, sizeof(int)); }
         catch { }
+
+        bool dwmHandlesBorder = roundHr == 0 && borderHr == 0;
+        PaintsSquareBorder = !dwmHandlesBorder;
+        Padding = dwmHandlesBorder ? new Padding(0) : new Padding(1);
+        _shell.Location = dwmHandlesBorder ? new Point(0, 0) : new Point(1, 1);
+        Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        if (!PaintsSquareBorder) return;
         using var pen = new Pen(WuberTheme.Brass, 1f);
         e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
     }
