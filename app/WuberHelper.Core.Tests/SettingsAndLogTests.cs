@@ -43,18 +43,34 @@ public sealed class SettingsAndLogTests
     }
 
     [Fact]
-    public async Task FetchEndpoints_UsesRemoteWhenValidAndBuiltInOnFailure()
+    public async Task FetchEndpoints_UsesRemoteWhenWuberHostAndFallsBackOtherwise()
     {
-        using var goodClient = new HttpClient(new StaticHandler(
+        using var subClient = new HttpClient(new StaticHandler(
             HttpStatusCode.OK,
-            """{"v":1,"service":"https://api.example.test","lists":"https://cdn.example.test/v1/list/"}"""));
-        ServiceEndpoints good = await HelperSettings.FetchEndpointsAsync(goodClient);
-        Assert.Equal("https://api.example.test", good.Service);
-        Assert.Equal("https://cdn.example.test/v1/list/", good.Lists);
+            """{"v":1,"service":"https://api.wuber.io","lists":"https://cdn.wuber.io/v1/list/"}"""));
+        ServiceEndpoints sub = await HelperSettings.FetchEndpointsAsync(subClient);
+        Assert.Equal("https://api.wuber.io", sub.Service);
+        Assert.Equal("https://cdn.wuber.io/v1/list/", sub.Lists);
+
+        using var rootClient = new HttpClient(new StaticHandler(
+            HttpStatusCode.OK,
+            """{"v":1,"service":"https://wuber.io","lists":"https://wuber.io/v1/list/"}"""));
+        ServiceEndpoints root = await HelperSettings.FetchEndpointsAsync(rootClient);
+        Assert.Equal("https://wuber.io", root.Service);
+        Assert.Equal("https://wuber.io/v1/list/", root.Lists);
+
+        using var evilClient = new HttpClient(new StaticHandler(
+            HttpStatusCode.OK,
+            """{"v":1,"service":"https://evil.example","lists":"https://evil.example/v1/list/"}"""));
+        Assert.Equal(ServiceEndpoints.BuiltIn, await HelperSettings.FetchEndpointsAsync(evilClient));
+
+        using var lookalikeClient = new HttpClient(new StaticHandler(
+            HttpStatusCode.OK,
+            """{"v":1,"service":"https://evilwuber.io","lists":"https://evilwuber.io/v1/list/"}"""));
+        Assert.Equal(ServiceEndpoints.BuiltIn, await HelperSettings.FetchEndpointsAsync(lookalikeClient));
 
         using var badClient = new HttpClient(new StaticHandler(HttpStatusCode.InternalServerError, "err"));
-        ServiceEndpoints fallback = await HelperSettings.FetchEndpointsAsync(badClient);
-        Assert.Equal(ServiceEndpoints.BuiltIn, fallback);
+        Assert.Equal(ServiceEndpoints.BuiltIn, await HelperSettings.FetchEndpointsAsync(badClient));
     }
 
     [Fact]
