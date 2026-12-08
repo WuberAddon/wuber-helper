@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { createD1Store } from "../src/store-d1.js";
+import { createFakeStore } from "../src/store-fake.js";
 
 function createMockDb() {
   const queries = [];
@@ -184,4 +187,98 @@ test("D1 upsertName skips no-op writes, preserves first owner, and allows 30-day
   });
   assert.equal(queries.length, 3);
   assert.equal(rows.get("EU-PvE\0H\0mia farwalker").added_by, "h2");
+});
+
+function createSqliteD1Db() {
+  const sqlite = new DatabaseSync(":memory:");
+  const schema = readFileSync(new URL("../schema.sql", import.meta.url), "utf8");
+  sqlite.exec(schema);
+  return {
+    sqlite,
+    prepare(sql) {
+      const stmt = sqlite.prepare(sql);
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              const row = stmt.get(...args);
+              return row ?? null;
+            },
+            async all() {
+              return { results: stmt.all(...args) };
+            },
+            async run() {
+              const info = stmt.run(...args);
+              return { success: true, meta: { changes: Number(info.changes) } };
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+test("D1 markSeen is monotonic: newer moves time and place, older/equal/non-driver change nothing", async () => {
+  const db = createSqliteD1Db();
+  const store = createD1Store(db);
+
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: 20430, addedBy: "h1",
+  });
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "bob clicker", name: "Bob Clicker", role: "c", confirmedDay: 20430, addedBy: "h1",
+  });
+
+  const getRow = (key) => {
+    const r = db.sqlite.prepare("SELECT last_open, place FROM names WHERE realm = 'EU-PvE' AND faction = 'H' AND key = ?").get(key);
+    return r ? { last_open: r.last_open, place: r.place } : null;
+  };
+  const getVer = () =>
+    db.sqlite.prepare("SELECT ver FROM lists WHERE realm = 'EU-PvE' AND faction = 'H'").get()?.ver ?? 0;
+
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "mia farwalker", at: 1000, place: 2 }), true);
+  assert.deepEqual(getRow("mia farwalker"), { last_open: 1000, place: 2 });
+  const ver1 = getVer();
+
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "mia farwalker", at: 2000, place: 5 }), true);
+  assert.deepEqual(getRow("mia farwalker"), { last_open: 2000, place: 5 });
+  const ver2 = getVer();
+  assert.ok(ver2 > ver1);
+
+  // Older sighting: changes neither time nor place, does not bump list ver
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "mia farwalker", at: 1500, place: 9 }), false);
+  assert.deepEqual(getRow("mia farwalker"), { last_open: 2000, place: 5 });
+  assert.equal(getVer(), ver2);
+
+  // Equal-time sighting: changes neither time nor place, does not bump list ver
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "mia farwalker", at: 2000, place: 7 }), false);
+  assert.deepEqual(getRow("mia farwalker"), { last_open: 2000, place: 5 });
+  assert.equal(getVer(), ver2);
+
+  // Non-driver row: never touched
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "bob clicker", at: 3000, place: 1 }), false);
+  assert.deepEqual(getRow("bob clicker"), { last_open: 0, place: 0 });
+  assert.equal(getVer(), ver2);
+});
+
+test("fake store markSeen is monotonic and skips non-drivers", async () => {
+  const store = createFakeStore();
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: 20430, addedBy: "h1",
+  });
+  await store.upsertName({
+    realm: "EU-PvE", faction: "H", key: "bob clicker", name: "Bob Clicker", role: "c", confirmedDay: 20430, addedBy: "h1",
+  });
+
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "mia farwalker", at: 2000, place: 5 }), true);
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "mia farwalker", at: 1500, place: 9 }), false);
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "mia farwalker", at: 2000, place: 7 }), false);
+  assert.equal(await store.markSeen({ realm: "EU-PvE", faction: "H", key: "bob clicker", at: 3000, place: 1 }), false);
+
+  const driver = store.getName("EU-PvE", "H", "mia farwalker");
+  assert.equal(driver.last_open, 2000);
+  assert.equal(driver.place, 5);
+  const clicker = store.getName("EU-PvE", "H", "bob clicker");
+  assert.equal(clicker.last_open, 0);
+  assert.equal(clicker.place, 0);
 });
