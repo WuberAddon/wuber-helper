@@ -852,4 +852,63 @@ public sealed class WindowTests
             Assert.NotEqual("Taken off on wuber.io. Tick to list again.", tagAfter!.Text);
         });
     }
+
+    [Fact]
+    public void DarkComboBox_WmPaintWithJunkNonZeroWParam_DoesNotThrow()
+    {
+        RunSta(() =>
+        {
+            using var form = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000), ShowInTaskbar = false };
+            var combo = new DarkComboBox();
+            combo.Items.AddRange(["Horde", "Alliance"]);
+            combo.SelectedIndex = 0;
+            form.Controls.Add(combo);
+            form.Show();
+            _ = combo.Handle;
+
+            Message m = Message.Create(combo.Handle, 0x000F, new IntPtr(0x12345678), IntPtr.Zero); // WM_PAINT
+            combo.InvokeWndProcForTest(ref m);
+        });
+    }
+
+    [Fact]
+    public void FirstRun_ClickerHintLabel_WrapsAndFitsInsideWindow()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var chars = Enumerable.Range(1, 7)
+                .Select(i => new CharacterRecord($"Testchar {i switch { 1 => "One", 2 => "Two", 3 => "Three", 4 => "Four", 5 => "Five", 6 => "Six", _ => "Seven" }}", "EU-PvE", true, i <= 2))
+                .ToArray();
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", chars, Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.True(form.clickerNoteLabel.MaximumSize.Width > 0, "clickerNoteLabel must wrap with MaximumSize.Width > 0.");
+            Assert.True(form.clickerNoteLabel.Right <= form.clickerNoteLabel.Parent!.ClientSize.Width,
+                $"clickerNoteLabel clipped: Right={form.clickerNoteLabel.Right}, ParentWidth={form.clickerNoteLabel.Parent.ClientSize.Width}");
+        });
+    }
+
+    [Fact]
+    public void Program_LogUnhandledError_WritesToLogFile()
+    {
+        string logPath = Path.Combine(Path.GetTempPath(), "wh-err-" + Guid.NewGuid().ToString("N") + ".log");
+        try
+        {
+            Program.LogUnhandledError("UI", new InvalidOperationException("boom"), logPath);
+            Assert.True(File.Exists(logPath));
+            string text = File.ReadAllText(logPath);
+            Assert.Contains("[UI]", text, StringComparison.Ordinal);
+            Assert.Contains("boom", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (File.Exists(logPath)) File.Delete(logPath);
+        }
+    }
 }

@@ -56,6 +56,7 @@ public sealed class FirstRunWindow : ThemedForm
         tableInner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         tableInner.Controls.Add(_rowsPanel, 0, 0);
         tableInner.Controls.Add(clickerNoteLabel, 0, 1);
+        _rowsPanel.SizeChanged += (_, _) => UpdateClickerNoteWidth();
 
         var tableCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
         tableCard.Controls.Add(tableInner);
@@ -173,6 +174,13 @@ public sealed class FirstRunWindow : ThemedForm
             rowIdx++;
         }
         joinButton.Enabled = _rows.Count > 0;
+        UpdateClickerNoteWidth();
+    }
+
+    private void UpdateClickerNoteWidth()
+    {
+        int w = Math.Max(_rowsPanel.Width, _rowsPanel.PreferredSize.Width);
+        if (w > 0) clickerNoteLabel.MaximumSize = new Size(Math.Max(320, w), 0);
     }
 
     private async Task JoinAsync()
