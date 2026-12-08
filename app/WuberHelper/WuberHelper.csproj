@@ -21,4 +21,8 @@
     <ProjectReference Include="..\WuberHelper.Core\WuberHelper.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="WuberHelper.Tests" />
+  </ItemGroup>
+
 </Project>

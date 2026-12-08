@@ -2,7 +2,7 @@ using WuberHelper.Core;
 
 namespace WuberHelper;
 
-public sealed class FirstRunWindow : Form
+public sealed class FirstRunWindow : ThemedForm
 {
     private sealed record CharRow(CharacterRecord Record, DarkCheckBox Tick, DarkComboBox Faction, DarkComboBox Role);
 
@@ -20,13 +20,6 @@ public sealed class FirstRunWindow : Form
     {
         _engine = engine;
         _onJoined = onJoined;
-        WuberTheme.ApplyDarkChrome(this);
-        Text = "Wuber Helper";
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        Padding = new Padding(20);
 
         WuberTheme.StyleGhostButton(_browseButton, 34);
         WuberTheme.StyleGoldButton(joinButton, 36);
@@ -59,7 +52,7 @@ public sealed class FirstRunWindow : Form
         root.Controls.Add(tableCard, 0, 1);
         root.Controls.Add(note, 0, 2);
         root.Controls.Add(joinButton, 0, 3);
-        Controls.Add(root);
+        SetContent(root);
         Populate();
     }
 

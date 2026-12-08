@@ -3,7 +3,7 @@ using WuberHelper.Core;
 
 namespace WuberHelper;
 
-public sealed class MainWindow : Form
+public sealed class MainWindow : ThemedForm
 {
     private readonly IHelperEngine _engine;
     private readonly IStartupRegistry _startup;
@@ -31,14 +31,6 @@ public sealed class MainWindow : Form
         _startup = startupRegistry;
         _confirm = confirmAction ?? (msg => MessageBox.Show(this, msg, "Wuber Helper", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
         _openUrl = openUrl ?? (_ => { });
-
-        WuberTheme.ApplyDarkChrome(this);
-        Text = "Wuber Helper";
-        AutoSize = true;
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
-        Padding = new Padding(20);
 
         WuberTheme.StyleGhostButton(pauseButton, 34);
         WuberTheme.StyleGhostButton(forgetButton, 34);
@@ -115,7 +107,7 @@ public sealed class MainWindow : Form
         root.Controls.Add(meterCard, 0, 3);
         root.Controls.Add(sentCard, 0, 4);
         root.Controls.Add(bottomBar, 0, 5);
-        Controls.Add(root);
+        SetContent(root);
         FormClosing += (_, e) => { if (!AllowClose) { e.Cancel = true; Hide(); } };
         RefreshView();
     }

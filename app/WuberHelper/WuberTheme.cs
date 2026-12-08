@@ -33,7 +33,13 @@ internal static class WuberTheme
     private static Icon? _appIcon;
 
     [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+    internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll")]
+    internal static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     public static void ApplyDarkChrome(Form form)
     {
@@ -409,5 +415,231 @@ internal sealed class PortalControl : Control
     {
         if (disposing) { _timer.Stop(); _timer.Dispose(); }
         base.Dispose(disposing);
+    }
+}
+
+public class ThemedForm : Form
+{
+    private const int CS_DROPSHADOW = 0x00020000;
+    private const int WS_MINIMIZEBOX = 0x00020000;
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
+    private const int WM_NCLBUTTONDBLCLK = 0x00A3;
+    private const int HTCAPTION = 0x0002;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMWA_BORDER_COLOR = 34;
+
+    private readonly TableLayoutPanel _shell;
+    private readonly TableLayoutPanel _titleGrid;
+    private readonly PictureBox _titleCrest;
+    private readonly Label _titleLabel;
+    private bool _useManagedDragForTest;
+    private bool _managedDragging;
+    private Point _managedDragStart;
+
+    internal void EnableManagedDragForTest(bool enabled) => _useManagedDragForTest = enabled;
+
+    public Panel TitleBar { get; }
+    public TableLayoutPanel ContentHost { get; }
+    public Button minimiseButton { get; }
+    public Button closeButton { get; }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ClassStyle |= CS_DROPSHADOW;
+            cp.Style |= WS_MINIMIZEBOX;
+            return cp;
+        }
+    }
+
+    protected ThemedForm()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = true;
+        MaximizeBox = false;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(1);
+        DoubleBuffered = true;
+        WuberTheme.ApplyDarkChrome(this);
+        Text = "Wuber Helper";
+
+        TitleBar = new Panel
+        {
+            Name = "titleBar",
+            Height = 34,
+            Dock = DockStyle.Fill,
+            BackColor = WuberTheme.HeaderBg,
+            Margin = new Padding(0)
+        };
+        TitleBar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(WuberTheme.Iron, 1f);
+            e.Graphics.DrawLine(pen, 0, TitleBar.Height - 1, TitleBar.Width - 1, TitleBar.Height - 1);
+        };
+
+        _titleCrest = new PictureBox
+        {
+            Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(16, 16),
+            Margin = new Padding(12, 9, 8, 8)
+        };
+        _titleLabel = new Label
+        {
+            Text = "Wuber Helper",
+            AutoSize = true,
+            Font = WuberTheme.UiBold,
+            ForeColor = WuberTheme.Text,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 0, 8, 1)
+        };
+
+        minimiseButton = new Button
+        {
+            Name = "minimiseButton",
+            AccessibleName = "Minimise",
+            Text = "\u2013",
+            TabStop = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = WuberTheme.HeaderBg,
+            ForeColor = WuberTheme.Muted,
+            Size = new Size(36, 33),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0)
+        };
+        minimiseButton.FlatAppearance.BorderSize = 0;
+        minimiseButton.FlatAppearance.MouseOverBackColor = WuberTheme.Panel2Bg;
+        minimiseButton.Click += (_, _) => WindowState = FormWindowState.Minimized;
+
+        closeButton = new Button
+        {
+            Name = "closeButton",
+            AccessibleName = "Close",
+            Text = "\u00D7",
+            TabStop = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = WuberTheme.HeaderBg,
+            ForeColor = WuberTheme.Muted,
+            Size = new Size(36, 33),
+            Cursor = Cursors.Hand,
+            DialogResult = DialogResult.None,
+            Margin = new Padding(0)
+        };
+        closeButton.FlatAppearance.BorderSize = 0;
+        closeButton.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#6E1E2A");
+        closeButton.Click += (_, _) => Close();
+        CancelButton = closeButton;
+
+        _titleGrid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 4,
+            RowCount = 1,
+            BackColor = WuberTheme.HeaderBg,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _titleGrid.Controls.Add(_titleCrest, 0, 0);
+        _titleGrid.Controls.Add(_titleLabel, 1, 0);
+        _titleGrid.Controls.Add(minimiseButton, 2, 0);
+        _titleGrid.Controls.Add(closeButton, 3, 0);
+        TitleBar.Controls.Add(_titleGrid);
+
+        WireDrag(TitleBar);
+        WireDrag(_titleGrid);
+        WireDrag(_titleCrest);
+        WireDrag(_titleLabel);
+
+        ContentHost = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 1,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(20),
+            Margin = new Padding(0),
+            BackColor = WuberTheme.Night
+        };
+        ContentHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        _shell = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            Location = new Point(1, 1),
+            Margin = new Padding(0),
+            BackColor = WuberTheme.Night
+        };
+        _shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _shell.Controls.Add(TitleBar, 0, 0);
+        _shell.Controls.Add(ContentHost, 0, 1);
+        Controls.Add(_shell);
+    }
+
+    protected void SetContent(Control content)
+    {
+        content.Dock = DockStyle.Fill;
+        content.Margin = new Padding(0);
+        ContentHost.Controls.Add(content, 0, 0);
+    }
+
+    private void WireDrag(Control c)
+    {
+        c.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left || e.Clicks != 1) return;
+            if (_useManagedDragForTest)
+            {
+                _managedDragging = true;
+                _managedDragStart = e.Location;
+                return;
+            }
+            WuberTheme.ReleaseCapture();
+            WuberTheme.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+        };
+        c.MouseMove += (_, e) =>
+        {
+            if (!_managedDragging) return;
+            Location = new Point(Location.X + (e.X - _managedDragStart.X), Location.Y + (e.Y - _managedDragStart.Y));
+        };
+        c.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left) _managedDragging = false;
+        };
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try { int round = DWMWCP_ROUND; _ = WuberTheme.DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int)); }
+        catch { }
+        try { int border = 0x00224B5C; _ = WuberTheme.DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref border, sizeof(int)); }
+        catch { }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var pen = new Pen(WuberTheme.Brass, 1f);
+        e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_NCLBUTTONDBLCLK) return;
+        base.WndProc(ref m);
     }
 }

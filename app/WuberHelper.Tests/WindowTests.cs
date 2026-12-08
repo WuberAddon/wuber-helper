@@ -323,4 +323,202 @@ public sealed class WindowTests
             AssertNoControlsClipped(form150);
         });
     }
+
+    [Fact]
+    public void BothWindows_FramelessThemeChromeAndAccessibility()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                Assert.Equal(FormBorderStyle.None, form.FormBorderStyle);
+                Assert.True(form.ShowInTaskbar);
+                Assert.NotNull(form.Icon);
+                Assert.Equal("minimiseButton", form.minimiseButton.Name);
+                Assert.Equal("Minimise", form.minimiseButton.AccessibleName);
+                Assert.True(form.minimiseButton.TabStop);
+                Assert.Equal("closeButton", form.closeButton.Name);
+                Assert.Equal("Close", form.closeButton.AccessibleName);
+                Assert.True(form.closeButton.TabStop);
+                Assert.Same(form.closeButton, form.CancelButton);
+            }
+        });
+    }
+
+    [Fact]
+    public void MainWindow_CloseButtonHidesToTray_UnlessAllowClose()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Assert.True(form.Visible);
+
+            form.closeButton.PerformClick();
+            Application.DoEvents();
+            Assert.False(form.Visible);
+            Assert.False(form.IsDisposed);
+
+            form.Show();
+            form.AllowClose = true;
+            form.closeButton.PerformClick();
+            Application.DoEvents();
+            Assert.True(form.IsDisposed);
+        });
+    }
+
+    [Fact]
+    public void FirstRunWindow_CloseButtonExitsWindow()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+            Assert.True(form.Visible);
+            Assert.False(form.IsDisposed);
+
+            form.closeButton.PerformClick();
+            Application.DoEvents();
+            Assert.True(form.IsDisposed);
+        });
+    }
+
+    [Fact]
+    public void BothWindows_MinimiseButtonMinimises()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                ShowOffScreen(form);
+                Assert.Equal(FormWindowState.Normal, form.WindowState);
+                form.minimiseButton.PerformClick();
+                Application.DoEvents();
+                Assert.Equal(FormWindowState.Minimized, form.WindowState);
+            }
+        });
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private static IntPtr MakeLParam(int x, int y) => (IntPtr)((y << 16) | (x & 0xFFFF));
+
+    [Fact]
+    public void BothWindows_TitleBarDragMovesWindow_DoubleClickDoesNothing()
+    {
+        const int WM_LBUTTONDOWN = 0x0201;
+        const int WM_MOUSEMOVE = 0x0200;
+        const int WM_LBUTTONUP = 0x0202;
+        const int WM_LBUTTONDBLCLK = 0x0203;
+        const int WM_NCLBUTTONDBLCLK = 0x00A3;
+        const int HTCAPTION = 0x0002;
+        const int MK_LBUTTON = 0x0001;
+
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                form.EnableManagedDragForTest(true);
+                ShowOffScreen(form);
+                Application.DoEvents();
+
+                Point start = form.Location;
+                _ = SendMessage(form.TitleBar.Handle, WM_LBUTTONDOWN, (IntPtr)MK_LBUTTON, MakeLParam(20, 10));
+                _ = SendMessage(form.TitleBar.Handle, WM_MOUSEMOVE, (IntPtr)MK_LBUTTON, MakeLParam(65, 35));
+                _ = SendMessage(form.TitleBar.Handle, WM_LBUTTONUP, IntPtr.Zero, MakeLParam(65, 35));
+                Assert.Equal(new Point(start.X + 45, start.Y + 25), form.Location);
+
+                Point beforeDblClick = form.Location;
+                _ = SendMessage(form.TitleBar.Handle, WM_LBUTTONDBLCLK, (IntPtr)MK_LBUTTON, MakeLParam(20, 10));
+                _ = SendMessage(form.Handle, WM_NCLBUTTONDBLCLK, (IntPtr)HTCAPTION, IntPtr.Zero);
+                Assert.Equal(beforeDblClick, form.Location);
+                Assert.Equal(FormWindowState.Normal, form.WindowState);
+            }
+        });
+    }
+
+    private static void AssertContentMarginsAtLeast20Px(ThemedForm form)
+    {
+        int titleBottom = form.TitleBar.Bounds.Bottom + form.TitleBar.Parent!.Top;
+        foreach (Control leaf in WalkVisibleLeaves(form.ContentHost))
+        {
+            Point origin = Point.Empty;
+            for (Control? cur = leaf; cur is not null && !ReferenceEquals(cur, form); cur = cur.Parent)
+                origin.Offset(cur.Location);
+
+            Rectangle r = new(origin, leaf.Size);
+            Assert.True(r.Left >= 20, $"Control '{leaf.Name}'/'{leaf.Text}' left {r.Left} < 20");
+            Assert.True(r.Top >= titleBottom + 20, $"Control '{leaf.Name}'/'{leaf.Text}' top {r.Top} < {titleBottom + 20}");
+            Assert.True(form.ClientSize.Width - r.Right >= 20, $"Control '{leaf.Name}'/'{leaf.Text}' right margin {form.ClientSize.Width - r.Right} < 20");
+            Assert.True(form.ClientSize.Height - r.Bottom >= 20, $"Control '{leaf.Name}'/'{leaf.Text}' bottom margin {form.ClientSize.Height - r.Bottom} < 20");
+        }
+    }
+
+    private static IEnumerable<Control> WalkVisibleLeaves(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (!c.Visible) continue;
+            if (c.HasChildren)
+            {
+                foreach (Control child in WalkVisibleLeaves(c)) yield return child;
+            }
+            else
+            {
+                yield return c;
+            }
+        }
+    }
+
+    [Fact]
+    public void BothWindows_NoContentControlWithin20PxOfWindowEdgeAt100And150Percent()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var first100 = new FirstRunWindow(engine);
+            ShowOffScreen(first100);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(first100);
+
+            using var first150 = new FirstRunWindow(engine);
+            first150.SuspendLayout();
+            first150.Font = new Font(first150.Font.FontFamily, first150.Font.Size * 1.5f, first150.Font.Style);
+            first150.Scale(new SizeF(1.5f, 1.5f));
+            first150.ResumeLayout(true);
+            ShowOffScreen(first150);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(first150);
+
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            using var main100 = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(main100);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(main100);
+
+            using var main150 = new MainWindow(engine, new FakeStartupRegistry());
+            main150.SuspendLayout();
+            main150.Font = new Font(main150.Font.FontFamily, main150.Font.Size * 1.5f, main150.Font.Style);
+            main150.Scale(new SizeF(1.5f, 1.5f));
+            main150.ResumeLayout(true);
+            ShowOffScreen(main150);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(main150);
+        });
+    }
 }
