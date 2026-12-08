@@ -23,6 +23,9 @@ public sealed class CharacterChoice
     public bool Ticked { get; set; }
     public bool WasListed { get; set; }
     public bool TakenOffOnSite { get; set; }
+    public bool LastKnownListMe { get; set; } = true;
+    public bool PendingOff { get; set; }
+    public bool SentUnconfirmed { get; set; }
 }
 
 public sealed record ServiceEndpoints([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("service")] string Service, [property: JsonPropertyName("lists")] string Lists)
@@ -37,8 +40,11 @@ public sealed class HelperSettings
     public string Install { get; set; } = string.Empty;
     public string? GameFolder { get; set; }
     public bool Paused { get; set; }
+    public bool PendingForget { get; set; }
     public bool StartWithWindows { get; set; }
     public List<CharacterChoice> Characters { get; set; } = new();
+    [JsonIgnore]
+    public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "settings.json");
 
     public static HelperSettings Load(string? path = null)
@@ -49,6 +55,11 @@ public sealed class HelperSettings
         {
             try { s = JsonSerializer.Deserialize<HelperSettings>(File.ReadAllText(target)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+            if (s is null)
+            {
+                try { File.Move(target, target + ".bad", overwrite: true); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
         s ??= new HelperSettings();
         if (s.Install.Length != 32 || !s.Install.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))

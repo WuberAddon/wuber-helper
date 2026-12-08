@@ -35,13 +35,34 @@ public static class PayloadBuilder
         List<PayloadOff> off = new();
         foreach (CharacterChoice c in settings.Characters)
         {
-            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction)) continue;
-            bool hasSnap = listMeByChar.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool listMe);
-            if (c.Ticked && (!hasSnap || listMe))
+            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction))
             {
-                if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite));
+                c.PendingOff = false;
+                continue;
             }
-            else if ((c.Ticked && hasSnap && !listMe) || (!c.Ticked && c.WasListed)) off.Add(new(c.Name, c.Realm, c.Faction));
+            bool hasSnap = listMeByChar.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool listMe);
+            if (hasSnap)
+            {
+                if (listMe)
+                {
+                    if (c.Ticked)
+                    {
+                        if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite));
+                    }
+                    else if (c.WasListed || c.SentUnconfirmed || c.PendingOff)
+                    {
+                        off.Add(new(c.Name, c.Realm, c.Faction));
+                    }
+                }
+                else if (c.Ticked || c.WasListed || c.SentUnconfirmed || c.PendingOff)
+                {
+                    off.Add(new(c.Name, c.Realm, c.Faction));
+                }
+            }
+            else if (c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)))
+            {
+                off.Add(new(c.Name, c.Realm, c.Faction));
+            }
         }
 
         Dictionary<(string Realm, string NameLower), (string Faction, string Name)> heldLookup = new();

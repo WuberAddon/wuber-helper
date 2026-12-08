@@ -97,4 +97,27 @@ public sealed class SettingsAndLogTests
             if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
         }
     }
+
+    [Fact]
+    public void Settings_CorruptJson_RenamesToBadAndGeneratesNewInstall()
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "wuber-bad-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        string path = Path.Combine(temp, "settings.json");
+        string badPath = path + ".bad";
+        try
+        {
+            File.WriteAllText(path, "{corrupt json");
+            HelperSettings loaded = HelperSettings.Load(path);
+
+            Assert.Equal(32, loaded.Install.Length);
+            Assert.True(File.Exists(badPath));
+            Assert.Equal("{corrupt json", File.ReadAllText(badPath));
+            Assert.True(File.Exists(path));
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
 }

@@ -187,6 +187,91 @@ public sealed class PayloadTests
         Assert.Equal("H", payload.Seen[0].Faction);
     }
 
+    [Fact]
+    public void Build_ListMeOffInAnySnapshot_ExcludesFromCharsAndAddsToOff()
+    {
+        var snap1 = new AccountSnapshot("ACC1", "EU-PvE",
+        [
+            new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: true, WasDriver: true)
+        ], []);
+        var snap2 = new AccountSnapshot("ACC2", "EU-PvE",
+        [
+            new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: false, WasDriver: true)
+        ], []);
+        var settings = new HelperSettings
+        {
+            Install = "0123456789abcdef0123456789abcdef",
+            Characters =
+            [
+                new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true }
+            ]
+        };
+
+        SendPayload payload = PayloadBuilder.Build([snap1, snap2], settings, new Dictionary<(string, string), RealmList>());
+
+        Assert.Empty(payload.Chars);
+        Assert.Single(payload.Off);
+        Assert.Equal("Mia Farwalker", payload.Off[0].Name);
+    }
+
+    [Fact]
+    public void Build_MissingSnapshot_NeverAddsToChars_OnlyAddsPendingOffOrUntickedWasListed()
+    {
+        var settings = new HelperSettings
+        {
+            Install = "0123456789abcdef0123456789abcdef",
+            Characters =
+            [
+                new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = false },
+                new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = false, WasListed = true },
+                new CharacterChoice { Name = "Una Pending", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = false, WasListed = false, PendingOff = true }
+            ]
+        };
+
+        SendPayload payload = PayloadBuilder.Build(Array.Empty<AccountSnapshot>(), settings, new Dictionary<(string, string), RealmList>());
+
+        Assert.Empty(payload.Chars);
+        Assert.Equal(2, payload.Off.Count);
+        Assert.Contains(payload.Off, o => o.Name == "Dan Oakhollow");
+        Assert.Contains(payload.Off, o => o.Name == "Una Pending");
+    }
+
+    [Fact]
+    public void Build_InvalidNameWithPendingOff_ClearsPendingOff()
+    {
+        var bad = new CharacterChoice { Name = "SingleWord", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = false, PendingOff = true };
+        var settings = new HelperSettings
+        {
+            Install = "0123456789abcdef0123456789abcdef",
+            Characters = [bad]
+        };
+
+        SendPayload payload = PayloadBuilder.Build(Array.Empty<AccountSnapshot>(), settings, new Dictionary<(string, string), RealmList>());
+
+        Assert.Empty(payload.Off);
+        Assert.False(bad.PendingOff);
+    }
+
+    [Fact]
+    public void Build_UntickedWithSentUnconfirmed_AddsToOff()
+    {
+        var ch = new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = false, WasListed = false, SentUnconfirmed = true };
+        var settings = new HelperSettings
+        {
+            Install = "0123456789abcdef0123456789abcdef",
+            Characters = [ch]
+        };
+        var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: true, WasDriver: true)], []);
+
+        SendPayload withSnap = PayloadBuilder.Build([snap], settings, new Dictionary<(string, string), RealmList>());
+        Assert.Single(withSnap.Off);
+        Assert.Equal("Mia Farwalker", withSnap.Off[0].Name);
+
+        SendPayload withoutSnap = PayloadBuilder.Build(Array.Empty<AccountSnapshot>(), settings, new Dictionary<(string, string), RealmList>());
+        Assert.Single(withoutSnap.Off);
+        Assert.Equal("Mia Farwalker", withoutSnap.Off[0].Name);
+    }
+
     private static string Suffix(int i)
     {
         Span<char> buf = stackalloc char[4];

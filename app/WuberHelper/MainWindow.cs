@@ -58,7 +58,16 @@ public sealed class MainWindow : ThemedForm
             _engine.Settings.StartWithWindows = startWithWindowsCheckBox.Checked;
             _engine.SaveSettings();
         };
-        pauseButton.Click += (_, _) => { _engine.SetPaused(!_engine.Settings.Paused); RefreshView(); };
+        pauseButton.Click += async (_, _) =>
+        {
+            _engine.SetPaused(!_engine.Settings.Paused);
+            RefreshView();
+            if (!_engine.Settings.Paused && _engine.Settings.HasPendingRemovals)
+            {
+                await _engine.SyncAsync();
+                RefreshView();
+            }
+        };
         forgetButton.Click += async (_, _) =>
         {
             if (!_confirm("Take all your names off the Wuber list?")) return;
@@ -170,7 +179,12 @@ public sealed class MainWindow : ThemedForm
         GameInstallInfo g = _engine.GameInfo;
         _gameLabel.Text = g.Found ? $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ") : "Game folder not found.";
 
-        var listMeMap = _engine.ReadSnapshots().SelectMany(s => s.Characters).ToDictionary(c => (c.Name.ToLowerInvariant(), c.RealmType), c => c.ListMe);
+        var listMeMap = new Dictionary<(string Name, string Realm), bool>();
+        foreach (CharacterRecord rec in _engine.ReadSnapshots().SelectMany(s => s.Characters))
+        {
+            var key = (rec.Name.ToLowerInvariant(), rec.RealmType);
+            listMeMap[key] = listMeMap.TryGetValue(key, out bool prev) ? prev && rec.ListMe : rec.ListMe;
+        }
         _charsTable.Controls.Clear();
         _charsTable.ColumnStyles.Clear();
         _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -195,12 +209,8 @@ public sealed class MainWindow : ThemedForm
         int statusWidth = TextRenderer.MeasureText("Not on the list", WuberTheme.EyebrowFont).Width + 16;
         foreach (CharacterChoice c in _engine.Settings.Characters)
         {
-            bool listMe = !listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) || lm;
-            string s = !listMe
-                ? "\"List me\" is off in Wuber"
-                : (c.WasListed
-                    ? "On the list"
-                    : (c.TakenOffOnSite && !c.Ticked ? "Taken off on wuber.io. Tick to list again." : "Not on the list"));
+            bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
+            string s = GetCharacterStatus(c, listMe);
             int w = TextRenderer.MeasureText(s, WuberTheme.EyebrowFont).Width + 16;
             if (w > statusWidth) statusWidth = w;
         }
@@ -208,14 +218,10 @@ public sealed class MainWindow : ThemedForm
         int row = 1;
         foreach (CharacterChoice c in _engine.Settings.Characters)
         {
-            bool listMe = !listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) || lm;
+            bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
             string fac = c.Faction == "A" ? "Alliance" : "Horde";
             string role = c.Role switch { "d" => "Driver", "c" => "Clicker", _ => "Rider" };
-            string status = !listMe
-                ? "\"List me\" is off in Wuber"
-                : (c.WasListed
-                    ? "On the list"
-                    : (c.TakenOffOnSite && !c.Ticked ? "Taken off on wuber.io. Tick to list again." : "Not on the list"));
+            string status = GetCharacterStatus(c, listMe);
 
             var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
             bool reverting = false;
@@ -234,6 +240,8 @@ public sealed class MainWindow : ThemedForm
                     }
                 }
                 c.Ticked = cb.Checked;
+                if (cb.Checked) _engine.Settings.PendingForget = false;
+                c.PendingOff = !cb.Checked && (c.WasListed || c.SentUnconfirmed || c.PendingOff);
                 _engine.SaveSettings();
                 if (!_engine.Settings.Paused) await _engine.SyncAsync();
                 RefreshView();
@@ -247,7 +255,7 @@ public sealed class MainWindow : ThemedForm
 
             TagLabel statusTag = !listMe
                 ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#13131F"), WuberTheme.Dim, WuberTheme.Iron)
-                : (c.WasListed
+                : (status == "On the list"
                     ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#2D2610"), WuberTheme.Gold, ColorTranslator.FromHtml("#4D4020"))
                     : WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#1B1B2A"), WuberTheme.Muted, WuberTheme.Iron));
             statusTag.Name = $"statusTag_{c.Name}";
@@ -298,7 +306,22 @@ public sealed class MainWindow : ThemedForm
         _listSummaryLabel.Text = string.Join(Environment.NewLine, listLines);
         _portal.SetState(totalNames, paused);
 
-        _sentLabel.Text = FormatLastSent(_engine.ReadSendLog().LastOrDefault());
+        string lastSent = FormatLastSent(_engine.ReadSendLog().LastOrDefault());
+        _sentLabel.Text = _engine.Settings.PendingForget
+            ? (lastSent == "Nothing sent yet."
+                ? "Take all my names off is waiting to send."
+                : $"Take all my names off is waiting to send. {lastSent}")
+            : lastSent;
+    }
+
+    private string GetCharacterStatus(CharacterChoice c, bool listMe)
+    {
+        bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)) || (c.Ticked && listMe && !c.WasListed);
+        if (waitingToSend) return "Waiting to send";
+        if (!listMe) return "\"List me\" is off in Wuber";
+        if (c.WasListed) return "On the list";
+        if (c.TakenOffOnSite && !c.Ticked) return "Taken off on wuber.io. Tick to list again.";
+        return "Not on the list";
     }
 
     private static string FormatLastSent(string? line)

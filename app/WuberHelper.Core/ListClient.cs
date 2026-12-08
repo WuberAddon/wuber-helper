@@ -7,7 +7,7 @@ public sealed record TakenOffEntry(string Name, string Realm, string Faction);
 
 public sealed record ListFetchResult(int StatusCode, RealmList? List);
 
-public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null)
+public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null, bool OffApplied = false)
 {
     public IReadOnlyList<TakenOffEntry> TakenOff { get; init; } = TakenOff ?? Array.Empty<TakenOffEntry>();
 }
@@ -87,12 +87,14 @@ public sealed class ListClient : IDisposable
             using HttpResponseMessage res = await _http.PostAsync(url, content, ct);
             bool ok = res.IsSuccessStatusCode;
             string? why = null;
+            bool offApplied = false;
             List<TakenOffEntry> takenOff = new();
             try
             {
                 using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
                 if (doc.RootElement.TryGetProperty("ok", out JsonElement okEl) && okEl.ValueKind is JsonValueKind.True or JsonValueKind.False) ok = ok && okEl.GetBoolean();
                 if (doc.RootElement.TryGetProperty("why", out JsonElement whyEl) && whyEl.ValueKind == JsonValueKind.String) why = whyEl.GetString();
+                if (doc.RootElement.TryGetProperty("off_applied", out JsonElement oaEl) && oaEl.ValueKind == JsonValueKind.True) offApplied = true;
                 if (doc.RootElement.TryGetProperty("taken_off", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.Array)
                 {
                     foreach (JsonElement item in toEl.EnumerateArray())
@@ -108,7 +110,7 @@ public sealed class ListClient : IDisposable
                 }
             }
             catch (JsonException) { }
-            return new ApiResponse(ok, (int)res.StatusCode, why, TakenOff: takenOff);
+            return new ApiResponse(ok, (int)res.StatusCode, why, TakenOff: takenOff, OffApplied: offApplied);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ApiResponse(false, 0, null, ex.Message); }
     }

@@ -19,16 +19,71 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         return true;
     }
 
-    public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
+    public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string? gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
         if (settings.Paused) return false;
-        (SendPayload payload, string json) = PayloadBuilder.FitAndSerialize(PayloadBuilder.Build(snapshots, settings, _heldLists));
+        List<AccountSnapshot> snapList = snapshots.ToList();
+        var listMeByChar = new Dictionary<(string Name, string Realm), bool>();
+        foreach (CharacterRecord r in snapList.SelectMany(s => s.Characters))
+        {
+            var key = (r.Name.ToLowerInvariant(), r.RealmType);
+            listMeByChar[key] = listMeByChar.TryGetValue(key, out bool prev) ? prev && r.ListMe : r.ListMe;
+        }
+        bool settingsChanged = false;
+        foreach (CharacterChoice ch in settings.Characters)
+        {
+            if (listMeByChar.TryGetValue((ch.Name.ToLowerInvariant(), ch.Realm), out bool listMe) && ch.LastKnownListMe != listMe)
+            {
+                ch.LastKnownListMe = listMe;
+                settingsChanged = true;
+            }
+        }
+        if (settings.PendingForget)
+        {
+            if (settingsChanged && settingsPath is not null) settings.Save(settingsPath);
+            ApiResponse forgetRes = await RetryPendingForgetAsync(ct);
+            if (!forgetRes.Ok) return false;
+            if (!settings.Characters.Any(c => c.Ticked))
+            {
+                await RefreshAsync(gameClientFolder, interfaceVersion, ct);
+                return true;
+            }
+            settingsChanged = false;
+        }
+        foreach (CharacterChoice ch in settings.Characters)
+        {
+            if (!NameValidator.IsValidName(ch.Name) || !ListRules.IsValidRealmType(ch.Realm) || !ListRules.IsValidFaction(ch.Faction))
+            {
+                if (ch.PendingOff || ch.WasListed || ch.SentUnconfirmed)
+                {
+                    ch.PendingOff = false;
+                    ch.WasListed = false;
+                    ch.SentUnconfirmed = false;
+                    settingsChanged = true;
+                }
+            }
+        }
+        (SendPayload payload, string json) = PayloadBuilder.FitAndSerialize(PayloadBuilder.Build(snapList, settings, _heldLists));
+        var sentSet = payload.Chars.Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
+        var offSet = payload.Off.Select(o => (o.Name.ToLowerInvariant(), o.Realm, o.Faction)).ToHashSet();
+        foreach (CharacterChoice ch in settings.Characters)
+        {
+            var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
+            if (sentSet.Contains(k))
+            {
+                if (!ch.WasListed && !ch.SentUnconfirmed) { ch.SentUnconfirmed = true; settingsChanged = true; }
+                if (ch.PendingOff) { ch.PendingOff = false; settingsChanged = true; }
+            }
+            else if (offSet.Contains(k))
+            {
+                if (!ch.PendingOff) { ch.PendingOff = true; settingsChanged = true; }
+            }
+        }
+        if (settingsChanged && settingsPath is not null) settings.Save(settingsPath);
         ApiResponse res = await client.SendAsync(json, ct);
         sendLog.Append(_clock(), res.StatusCode, json);
         if (res.Ok)
         {
-            var sentSet = payload.Chars.Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
-            var offSet = payload.Off.Select(o => (o.Name.ToLowerInvariant(), o.Realm, o.Faction)).ToHashSet();
             var takenOffSet = res.TakenOff.Select(t => (t.Name.ToLowerInvariant(), t.Realm, t.Faction)).ToHashSet();
             foreach (CharacterChoice ch in settings.Characters)
             {
@@ -39,28 +94,48 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                     {
                         ch.Ticked = false;
                         ch.WasListed = false;
+                        ch.SentUnconfirmed = false;
+                        ch.PendingOff = false;
                         ch.TakenOffOnSite = true;
                     }
                     else
                     {
                         ch.WasListed = true;
+                        ch.SentUnconfirmed = false;
+                        ch.PendingOff = false;
                         ch.TakenOffOnSite = false;
                     }
                 }
                 else if (offSet.Contains(k))
                 {
                     ch.WasListed = false;
+                    ch.SentUnconfirmed = false;
+                    ch.PendingOff = false;
+                }
+            }
+            if (settingsPath is not null) settings.Save(settingsPath);
+        }
+        else if (res.OffApplied && offSet.Count > 0)
+        {
+            foreach (CharacterChoice ch in settings.Characters)
+            {
+                var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
+                if (offSet.Contains(k))
+                {
+                    ch.WasListed = false;
+                    ch.SentUnconfirmed = false;
+                    ch.PendingOff = false;
                 }
             }
             if (settingsPath is not null) settings.Save(settingsPath);
         }
         await RefreshAsync(gameClientFolder, interfaceVersion, ct);
-        return true;
+        return res.Ok;
     }
 
-    public async Task<bool> RefreshAsync(string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
+    public async Task<bool> RefreshAsync(string? gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
-        if (settings.Paused) return false;
+        if (settings.Paused || string.IsNullOrEmpty(gameClientFolder)) return false;
         var targets = settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
         bool anyUpdated = false;
         bool anyNotModified = false;
@@ -99,13 +174,28 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     public void AttachWatcher(SavedFileWatcher watcher, string gameClientFolder, int? interfaceVersion) =>
         watcher.FileChanged += path => _ = OnSavedFileChangedAsync(path, gameClientFolder, interfaceVersion);
 
+    public void AttachWatcher(SavedFileWatcher watcher, Func<IReadOnlyList<AccountSnapshot>> readAllSnapshots, string gameClientFolder, int? interfaceVersion) =>
+        watcher.FileChanged += path => _ = SyncAsync(readAllSnapshots(), gameClientFolder, interfaceVersion);
+
     public async Task<ApiResponse> ForgetAsync(CancellationToken ct = default)
+    {
+        settings.PendingForget = true;
+        foreach (CharacterChoice c in settings.Characters) c.Ticked = false;
+        if (settingsPath is not null) settings.Save(settingsPath);
+        return await RetryPendingForgetAsync(ct);
+    }
+
+    private async Task<ApiResponse> RetryPendingForgetAsync(CancellationToken ct)
     {
         string json = PayloadBuilder.SerializeForget(new ForgetPayload(1, settings.Install));
         ApiResponse res = await client.ForgetAsync(settings.Install, ct);
         sendLog.Append(_clock(), res.StatusCode, json);
-        foreach (CharacterChoice c in settings.Characters) { c.Ticked = false; c.WasListed = false; }
-        if (settingsPath is not null) settings.Save(settingsPath);
+        if (res.Ok)
+        {
+            settings.PendingForget = false;
+            foreach (CharacterChoice c in settings.Characters) { c.WasListed = false; c.SentUnconfirmed = false; c.PendingOff = false; }
+            if (settingsPath is not null) settings.Save(settingsPath);
+        }
         return res;
     }
 }
