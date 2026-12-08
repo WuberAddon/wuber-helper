@@ -1259,6 +1259,90 @@ public sealed class WindowTests
         });
     }
 
+    [Fact]
+    public void MainWindow_TickedBeforeFirstSendSucceeds_ShowsWaitingToSend()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings
+            {
+                Install = new string('a', 32),
+                Characters =
+                [
+                    new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = false }
+                ]
+            };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", true, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Mia Farwalker"));
+
+            settings.Characters[0].WasListed = true;
+            form.RefreshView();
+            Assert.Equal("On the list", form.GetCharacterStatusText("Mia Farwalker"));
+        });
+    }
+
+    [Fact]
+    public async Task TrayApp_MissingGameFolderAndZeroChars_RetriesPendingRemovals()
+    {
+        var settings = new HelperSettings
+        {
+            Install = new string('a', 32),
+            PendingForget = true,
+            Characters = []
+        };
+        Assert.True(TrayApp.ShouldRunPeriodicSync(settings));
+
+        var hitForget = false;
+        var handler = new DelegateHandler(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/forget") hitForget = true;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"ok":true}""", System.Text.Encoding.UTF8, "application/json")
+            };
+        });
+        using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+        string temp = Path.Combine(Path.GetTempPath(), "wuber-tray-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        try
+        {
+            var coreEngine = new Engine(settings, client, new SendLog(Path.Combine(temp, "sent.log")), Path.Combine(temp, "settings.json"));
+            var missingGame = new GameInstallInfo(false, null, null, null, Array.Empty<string>(), null);
+            using var adapter = new CoreEngineAdapter(settings, client, coreEngine, missingGame);
+
+            bool ok = await adapter.SyncAsync();
+            Assert.True(ok);
+            Assert.True(hitForget);
+            Assert.False(settings.PendingForget);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AppManifest_VersionIs1020()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        string manifestPath = Path.Combine(repoRoot, "WuberHelper", "app.manifest");
+        string xml = File.ReadAllText(manifestPath);
+        Assert.Contains("version=\"1.0.2.0\"", xml, StringComparison.Ordinal);
+    }
+
+    private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> fn) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(fn(request));
+    }
+
     private static IEnumerable<Control> GetAllControls(Control root)
     {
         foreach (Control c in root.Controls)

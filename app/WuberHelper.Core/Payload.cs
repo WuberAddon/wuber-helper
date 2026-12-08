@@ -35,7 +35,11 @@ public static class PayloadBuilder
         List<PayloadOff> off = new();
         foreach (CharacterChoice c in settings.Characters)
         {
-            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction)) continue;
+            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction))
+            {
+                c.PendingOff = false;
+                continue;
+            }
             bool hasSnap = listMeByChar.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool listMe);
             if (hasSnap)
             {
@@ -55,7 +59,7 @@ public static class PayloadBuilder
                     off.Add(new(c.Name, c.Realm, c.Faction));
                 }
             }
-            else if (!c.Ticked && (c.WasListed || c.PendingOff))
+            else if (c.PendingOff || (!c.Ticked && c.WasListed))
             {
                 off.Add(new(c.Name, c.Realm, c.Faction));
             }

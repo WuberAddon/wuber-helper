@@ -19,7 +19,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         return true;
     }
 
-    public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
+    public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string? gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
         if (settings.Paused) return false;
         List<AccountSnapshot> snapList = snapshots.ToList();
@@ -41,8 +41,26 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         if (settings.PendingForget)
         {
             if (settingsChanged && settingsPath is not null) settings.Save(settingsPath);
-            ApiResponse forgetRes = await ForgetAsync(ct);
-            return forgetRes.Ok;
+            ApiResponse forgetRes = await RetryPendingForgetAsync(ct);
+            if (!forgetRes.Ok) return false;
+            if (!settings.Characters.Any(c => c.Ticked))
+            {
+                await RefreshAsync(gameClientFolder, interfaceVersion, ct);
+                return true;
+            }
+            settingsChanged = false;
+        }
+        foreach (CharacterChoice ch in settings.Characters)
+        {
+            if (!NameValidator.IsValidName(ch.Name) || !ListRules.IsValidRealmType(ch.Realm) || !ListRules.IsValidFaction(ch.Faction))
+            {
+                if (ch.PendingOff || ch.WasListed)
+                {
+                    ch.PendingOff = false;
+                    ch.WasListed = false;
+                    settingsChanged = true;
+                }
+            }
         }
         (SendPayload payload, string json) = PayloadBuilder.FitAndSerialize(PayloadBuilder.Build(snapList, settings, _heldLists));
         var sentSet = payload.Chars.Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
@@ -52,7 +70,6 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
             if (sentSet.Contains(k))
             {
-                if (!ch.WasListed) { ch.WasListed = true; settingsChanged = true; }
                 if (ch.PendingOff) { ch.PendingOff = false; settingsChanged = true; }
             }
             else if (offSet.Contains(k))
@@ -97,9 +114,9 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         return res.Ok;
     }
 
-    public async Task<bool> RefreshAsync(string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
+    public async Task<bool> RefreshAsync(string? gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
-        if (settings.Paused) return false;
+        if (settings.Paused || string.IsNullOrEmpty(gameClientFolder)) return false;
         var targets = settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
         bool anyUpdated = false;
         bool anyNotModified = false;
@@ -146,6 +163,11 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         settings.PendingForget = true;
         foreach (CharacterChoice c in settings.Characters) c.Ticked = false;
         if (settingsPath is not null) settings.Save(settingsPath);
+        return await RetryPendingForgetAsync(ct);
+    }
+
+    private async Task<ApiResponse> RetryPendingForgetAsync(CancellationToken ct)
+    {
         string json = PayloadBuilder.SerializeForget(new ForgetPayload(1, settings.Install));
         ApiResponse res = await client.ForgetAsync(settings.Install, ct);
         sendLog.Append(_clock(), res.StatusCode, json);

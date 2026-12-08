@@ -236,6 +236,22 @@ public sealed class PayloadTests
         Assert.Contains(payload.Off, o => o.Name == "Una Pending");
     }
 
+    [Fact]
+    public void Build_InvalidNameWithPendingOff_ClearsPendingOff()
+    {
+        var bad = new CharacterChoice { Name = "SingleWord", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = false, PendingOff = true };
+        var settings = new HelperSettings
+        {
+            Install = "0123456789abcdef0123456789abcdef",
+            Characters = [bad]
+        };
+
+        SendPayload payload = PayloadBuilder.Build(Array.Empty<AccountSnapshot>(), settings, new Dictionary<(string, string), RealmList>());
+
+        Assert.Empty(payload.Off);
+        Assert.False(bad.PendingOff);
+    }
+
     private static string Suffix(int i)
     {
         Span<char> buf = stackalloc char[4];

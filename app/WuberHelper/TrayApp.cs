@@ -69,6 +69,14 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
         if (Settings.Characters.Count > 0) AttachWatcher();
     }
 
+    internal CoreEngineAdapter(HelperSettings settings, ListClient client, Engine engine, GameInstallInfo gameInfo)
+    {
+        Settings = settings;
+        _client = client;
+        _engine = engine;
+        GameInfo = gameInfo;
+    }
+
     public void AttachWatcher()
     {
         _watcher?.Dispose();
@@ -100,7 +108,12 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
 
     public async Task<bool> SyncAsync(CancellationToken ct = default)
     {
-        if (!GameInfo.Found || GameInfo.ClientFolder is null) return false;
+        if (!GameInfo.Found || GameInfo.ClientFolder is null)
+        {
+            if (Settings.HasPendingRemovals)
+                return await _engine.SyncAsync([], null, null, ct);
+            return false;
+        }
         return await _engine.SyncAsync(ReadSnapshots(), GameInfo.ClientFolder, GameInfo.InterfaceVersion, ct);
     }
 
@@ -143,7 +156,7 @@ internal sealed class TrayApp : ApplicationContext
         _timer = new System.Windows.Forms.Timer { Interval = 15 * 60 * 1000 };
         _timer.Tick += async (_, _) =>
         {
-            if (_engine.Settings.Characters.Count > 0 && !_engine.Settings.Paused)
+            if (ShouldRunPeriodicSync(_engine.Settings))
             {
                 if (_engine.Settings.HasPendingRemovals) await _engine.SyncAsync();
                 else await _engine.RefreshAsync();
@@ -152,11 +165,14 @@ internal sealed class TrayApp : ApplicationContext
         };
         _timer.Start();
         ShowWindow();
-        if (_engine.Settings.Characters.Count > 0 && !_engine.Settings.Paused)
+        if (ShouldRunPeriodicSync(_engine.Settings))
         {
             _ = RefreshAndUpdateAsync();
         }
     }
+
+    internal static bool ShouldRunPeriodicSync(HelperSettings settings) =>
+        !settings.Paused && (settings.Characters.Count > 0 || settings.HasPendingRemovals);
 
     private async Task RefreshAndUpdateAsync()
     {

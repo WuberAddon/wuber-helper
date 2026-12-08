@@ -210,14 +210,7 @@ public sealed class MainWindow : ThemedForm
         foreach (CharacterChoice c in _engine.Settings.Characters)
         {
             bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
-            bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || (!c.Ticked && c.WasListed);
-            string s = waitingToSend
-                ? "Waiting to send"
-                : (!listMe
-                    ? "\"List me\" is off in Wuber"
-                    : (c.WasListed
-                        ? "On the list"
-                        : (c.TakenOffOnSite && !c.Ticked ? "Taken off on wuber.io. Tick to list again." : "Not on the list")));
+            string s = GetCharacterStatus(c, listMe);
             int w = TextRenderer.MeasureText(s, WuberTheme.EyebrowFont).Width + 16;
             if (w > statusWidth) statusWidth = w;
         }
@@ -228,14 +221,7 @@ public sealed class MainWindow : ThemedForm
             bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
             string fac = c.Faction == "A" ? "Alliance" : "Horde";
             string role = c.Role switch { "d" => "Driver", "c" => "Clicker", _ => "Rider" };
-            bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || (!c.Ticked && c.WasListed);
-            string status = waitingToSend
-                ? "Waiting to send"
-                : (!listMe
-                    ? "\"List me\" is off in Wuber"
-                    : (c.WasListed
-                        ? "On the list"
-                        : (c.TakenOffOnSite && !c.Ticked ? "Taken off on wuber.io. Tick to list again." : "Not on the list")));
+            string status = GetCharacterStatus(c, listMe);
 
             var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
             bool reverting = false;
@@ -254,6 +240,7 @@ public sealed class MainWindow : ThemedForm
                     }
                 }
                 c.Ticked = cb.Checked;
+                if (cb.Checked) _engine.Settings.PendingForget = false;
                 c.PendingOff = !cb.Checked && (c.WasListed || c.PendingOff);
                 _engine.SaveSettings();
                 if (!_engine.Settings.Paused) await _engine.SyncAsync();
@@ -268,7 +255,7 @@ public sealed class MainWindow : ThemedForm
 
             TagLabel statusTag = !listMe
                 ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#13131F"), WuberTheme.Dim, WuberTheme.Iron)
-                : (c.WasListed
+                : (status == "On the list"
                     ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#2D2610"), WuberTheme.Gold, ColorTranslator.FromHtml("#4D4020"))
                     : WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#1B1B2A"), WuberTheme.Muted, WuberTheme.Iron));
             statusTag.Name = $"statusTag_{c.Name}";
@@ -325,6 +312,16 @@ public sealed class MainWindow : ThemedForm
                 ? "Take all my names off is waiting to send."
                 : $"Take all my names off is waiting to send. {lastSent}")
             : lastSent;
+    }
+
+    private string GetCharacterStatus(CharacterChoice c, bool listMe)
+    {
+        bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || (!c.Ticked && c.WasListed) || (c.Ticked && listMe && !c.WasListed);
+        if (waitingToSend) return "Waiting to send";
+        if (!listMe) return "\"List me\" is off in Wuber";
+        if (c.WasListed) return "On the list";
+        if (c.TakenOffOnSite && !c.Ticked) return "Taken off on wuber.io. Tick to list again.";
+        return "Not on the list";
     }
 
     private static string FormatLastSent(string? line)

@@ -426,6 +426,75 @@ public sealed class EngineTests
         }
     }
 
+    [Fact]
+    public async Task Ticking_WhilePendingForgetPending_RetriesForgetAndListsTickedCharacter()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        settings.Characters.Add(new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = true, WasListed = true });
+        settings.Characters[0].WasListed = true;
+        snaps = [new AccountSnapshot("ACC1", "EU-PvE",
+        [
+            new CharacterRecord("Mia Farwalker", "EU-PvE", ListMe: true, WasDriver: true),
+            new CharacterRecord("Dan Oakhollow", "EU-PvE", ListMe: true, WasDriver: false)
+        ], [])];
+        try
+        {
+            var handler = new FakeHandler { ThrowOnRequest = true };
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            ApiResponse res = await engine.ForgetAsync();
+            Assert.False(res.Ok);
+            Assert.True(settings.PendingForget);
+
+            // User ticks Mia while forget is still pending
+            settings.Characters[0].Ticked = true;
+            settings.Save(settingsPath);
+
+            handler.ThrowOnRequest = false;
+            handler.Requests.Clear();
+            bool syncOk = await engine.SyncAsync(snaps, game, 16001);
+            Assert.True(syncOk);
+            Assert.False(settings.PendingForget);
+            Assert.True(settings.Characters[0].Ticked);
+            Assert.True(settings.Characters[0].WasListed);
+            Assert.False(settings.Characters[1].Ticked);
+            Assert.False(settings.Characters[1].WasListed);
+            Assert.Contains(handler.Requests, r => r.Path == "/v1/forget");
+            Assert.Contains(handler.Requests, r => r.Path == "/v1/send" && r.Body!.Contains("Mia Farwalker") && !r.Body.Contains("Dan Oakhollow"));
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FirstSendFailure_DoesNotMarkWasListedTrue()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        settings.Characters[0].Ticked = true;
+        settings.Characters[0].WasListed = false;
+        try
+        {
+            var handler = new FakeHandler { ThrowOnRequest = true };
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            bool ok = await engine.SyncAsync(snaps, game, 16001);
+            Assert.False(ok);
+            Assert.False(settings.Characters[0].WasListed);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
     private sealed class ScriptedSendHandler(Queue<string> postAnswers) : HttpMessageHandler
     {
         public List<string> PostBodies { get; } = new();
