@@ -6,8 +6,18 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     private readonly Dictionary<(string Realm, string Faction), RealmList> _heldLists = new();
 
     public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => _heldLists;
+    public DateTimeOffset? LastFetchedAt { get; private set; }
 
     public void SeedHeldList(RealmList list) => _heldLists[(list.Realm, list.Faction)] = list;
+
+    public bool LoadCachedLists(string gameClientFolder)
+    {
+        (Dictionary<(string Realm, string Faction), RealmList> lists, DateTimeOffset? fetchedAt) = DataFileWriter.Read(gameClientFolder);
+        if (lists.Count == 0) return false;
+        foreach (var kv in lists) _heldLists[kv.Key] = kv.Value;
+        LastFetchedAt = fetchedAt;
+        return true;
+    }
 
     public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
@@ -52,16 +62,31 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     {
         if (settings.Paused) return false;
         var targets = settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
-        bool any = false;
+        bool anyUpdated = false;
+        bool anyNotModified = false;
         foreach ((string realm, string faction) in targets)
         {
-            RealmList? list = await client.FetchListAsync(realm, faction, ct);
-            if (list is null) continue;
-            _heldLists[(realm, faction)] = list;
-            any = true;
+            ListFetchResult res = await client.FetchListResultAsync(realm, faction, ct);
+            if (res.List is not null)
+            {
+                _heldLists[(realm, faction)] = res.List;
+                anyUpdated = true;
+            }
+            else if (res.StatusCode == 304)
+            {
+                anyNotModified = true;
+            }
         }
-        if (any) DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets);
-        return any;
+        if (anyUpdated)
+        {
+            DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets);
+            LastFetchedAt = _clock();
+        }
+        else if (anyNotModified && LastFetchedAt is null && _heldLists.Count > 0)
+        {
+            LastFetchedAt = _clock();
+        }
+        return anyUpdated || anyNotModified;
     }
 
     public async Task<bool> OnSavedFileChangedAsync(string savedFilePath, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)

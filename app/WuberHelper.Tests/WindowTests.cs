@@ -16,7 +16,8 @@ public sealed class WindowTests
         public Dictionary<(string Realm, string Faction), RealmList> MutableHeldLists { get; } = new();
         public List<string> MutableSendLog { get; } = new();
         public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => MutableHeldLists;
-        public DateTimeOffset? LastFetchedAt => null;
+        public DateTimeOffset? MutableLastFetchedAt { get; set; }
+        public DateTimeOffset? LastFetchedAt => MutableLastFetchedAt;
         public IReadOnlyList<string> ReadSendLog() => MutableSendLog;
         public void SetPaused(bool paused) => Settings.Paused = paused;
         public Task<bool> SyncAsync(CancellationToken ct = default) { SyncCount++; return Task.FromResult(true); }
@@ -1090,7 +1091,59 @@ public sealed class WindowTests
             ShowOffScreen(form);
             Application.DoEvents();
 
+            Assert.Contains("List not fetched yet", form.GetListSummaryText(), StringComparison.Ordinal);
+            Assert.DoesNotContain("0 drivers", form.GetListSummaryText(), StringComparison.Ordinal);
+
+            engine.MutableHeldLists[("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H", Array.Empty<ListEntry>());
+            engine.MutableLastFetchedAt = new DateTimeOffset(2026, 12, 8, 10, 54, 0, TimeSpan.Zero);
+            form.RefreshView();
+            Application.DoEvents();
+
             Assert.Contains("EU-PvE Horde: 0 drivers, 0 riders, 0 clickers", form.GetListSummaryText(), StringComparison.Ordinal);
+            Assert.Contains("Fetched ", form.GetListSummaryText(), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_TitleMatchesAssemblyVersion()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Label titleLbl = GetAllControls(form).OfType<Label>().Single(l => l.Name == "headerTitleLabel");
+            Assert.Equal($"Wuber Helper {Program.GetDisplayVersion()}", titleLbl.Text);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_CachedDataLuaWith304_ShowsCountsBadgeAndFetchedTime()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice
+            {
+                Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true
+            });
+            engine.MutableHeldLists[("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H", [
+                new ListEntry("Mia Farwalker", "d", 1765091400, 3),
+                new ListEntry("Dan Oakhollow", "r", 0, 0),
+                new ListEntry("Tia Stonepath", "r", 0, 0),
+                new ListEntry("Leo Ashgrove", "r", 0, 0),
+                new ListEntry("Eva Brightwood", "r", 0, 0)
+            ]);
+            engine.MutableLastFetchedAt = new DateTimeOffset(2026, 12, 8, 10, 54, 0, TimeSpan.Zero);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.Contains("EU-PvE Horde: 1 driver, 4 riders, 0 clickers", form.GetListSummaryText(), StringComparison.Ordinal);
+            Assert.Contains("Fetched ", form.GetListSummaryText(), StringComparison.Ordinal);
         });
     }
 

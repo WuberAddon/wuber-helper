@@ -1,10 +1,99 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace WuberHelper.Core;
 
-public static class DataFileWriter
+public static partial class DataFileWriter
 {
     public const int MaxEntriesPerList = 2000;
+
+    [GeneratedRegex(@"made\s*=\s*(\d+)")]
+    private static partial Regex MadeRegex();
+
+    [GeneratedRegex(@"^\s*\[""([^""]+)""\]\s*=\s*\{\s*$")]
+    private static partial Regex RealmHeaderRegex();
+
+    [GeneratedRegex(@"^\s*([HA])\s*=\s*\{\s*$")]
+    private static partial Regex FactionHeaderRegex();
+
+    [GeneratedRegex(@"^\s*""([^""]+)""\s*,?\s*$")]
+    private static partial Regex EntryLineRegex();
+
+    public static (Dictionary<(string Realm, string Faction), RealmList> Lists, DateTimeOffset? FetchedAt) Read(string gameClientFolder)
+    {
+        var result = new Dictionary<(string Realm, string Faction), RealmList>();
+        if (string.IsNullOrWhiteSpace(gameClientFolder)) return (result, null);
+        string dataPath = Path.Combine(gameClientFolder, "Interface", "AddOns", "WuberHelper", "Data.lua");
+        if (!File.Exists(dataPath)) return (result, null);
+
+        DateTimeOffset? fetchedAt = new DateTimeOffset(File.GetLastWriteTimeUtc(dataPath), TimeSpan.Zero);
+        long made = 0;
+        string? currentRealm = null;
+        string? currentFaction = null;
+        List<ListEntry>? currentEntries = null;
+
+        foreach (string rawLine in File.ReadLines(dataPath))
+        {
+            if (made == 0)
+            {
+                Match mm = MadeRegex().Match(rawLine);
+                if (mm.Success && long.TryParse(mm.Groups[1].Value, out long parsedMade) && parsedMade >= 0)
+                    made = parsedMade;
+            }
+
+            Match rm = RealmHeaderRegex().Match(rawLine);
+            if (rm.Success)
+            {
+                string realm = rm.Groups[1].Value;
+                currentRealm = ListRules.IsValidRealmType(realm) ? realm : null;
+                currentFaction = null;
+                currentEntries = null;
+                continue;
+            }
+
+            if (currentRealm is not null)
+            {
+                Match fm = FactionHeaderRegex().Match(rawLine);
+                if (fm.Success)
+                {
+                    string faction = fm.Groups[1].Value;
+                    if (ListRules.IsValidFaction(faction))
+                    {
+                        currentFaction = faction;
+                        currentEntries = new List<ListEntry>();
+                    }
+                    continue;
+                }
+            }
+
+            if (currentRealm is not null && currentFaction is not null && currentEntries is not null)
+            {
+                if (rawLine.TrimStart().StartsWith('}'))
+                {
+                    result[(currentRealm, currentFaction)] = new RealmList(1, made, currentRealm, currentFaction, currentEntries);
+                    currentFaction = null;
+                    currentEntries = null;
+                    continue;
+                }
+
+                Match em = EntryLineRegex().Match(rawLine);
+                if (em.Success && currentEntries.Count < MaxEntriesPerList)
+                {
+                    string[] parts = em.Groups[1].Value.Split('|');
+                    if (parts.Length == 4
+                        && NameValidator.IsValidName(parts[0])
+                        && ListRules.IsValidRole(parts[1])
+                        && long.TryParse(parts[2], out long heard) && heard >= 0
+                        && int.TryParse(parts[3], out int place) && place >= 0)
+                    {
+                        currentEntries.Add(new ListEntry(parts[0], parts[1], heard, place));
+                    }
+                }
+            }
+        }
+
+        return (result, fetchedAt);
+    }
 
     public static void Write(string gameClientFolder, int? interfaceVersion, IReadOnlyDictionary<(string Realm, string Faction), RealmList> lists, IEnumerable<(string Realm, string Faction)> allowedTargets, Action<string>? beforeSwap = null)
     {

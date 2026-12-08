@@ -116,4 +116,28 @@ public sealed class BuildAndDocsTests
         Assert.Contains("dotnet publish", yml, StringComparison.Ordinal);
         Assert.Contains("--version", yml, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void NoHardcodedSemverLiteralsInAppSource()
+    {
+        string root = FindRepoRoot();
+        string[] dirs = [Path.Combine(root, "app", "WuberHelper"), Path.Combine(root, "app", "WuberHelper.Core")];
+        var hits = new List<string>();
+        foreach (string dir in dirs)
+        {
+            foreach (string file in Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
+            {
+                string norm = file.Replace('\\', '/');
+                if (norm.Contains("/bin/", StringComparison.OrdinalIgnoreCase) || norm.Contains("/obj/", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                string[] lines = File.ReadAllLines(file);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (Regex.IsMatch(lines[i], @"\b\d+\.\d+\.\d+\b"))
+                        hits.Add($"{Path.GetRelativePath(root, file)}:{i + 1}: {lines[i].Trim()}");
+                }
+            }
+        }
+        Assert.True(hits.Count == 0, "Hardcoded x.y.z version literals found:\n" + string.Join("\n", hits));
+    }
 }
