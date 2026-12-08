@@ -1,4 +1,5 @@
 const REQUIRED_METHODS = [
+  "applySend",
   "upsertName",
   "markSeen",
   "removeName",

@@ -185,3 +185,154 @@ test("D1 upsertName skips no-op writes, preserves first owner, and allows 30-day
   assert.equal(queries.length, 3);
   assert.equal(rows.get("EU-PvE\0H\0mia farwalker").added_by, "h2");
 });
+
+test("D1 applySend batches reads and writes under 50 invocations and skips no-ops", async () => {
+  const names = new Map();
+  const removed = new Map();
+  const installs = new Map();
+  const lists = new Map();
+  let batchCalls = 0;
+  let stmtExecs = 0;
+
+  function execStmt(sql, args) {
+    stmtExecs += 1;
+    const s = sql.replace(/\s+/g, " ").trim().toLowerCase();
+    if (s.startsWith("select sends, seen from installs")) {
+      const rec = installs.get(`${args[0]}\0${args[1]}`);
+      return { results: rec ? [rec] : [] };
+    }
+    if (s.startsWith("select count(*) as cnt from names")) {
+      let cnt = 0;
+      for (const r of names.values()) if (r.added_by === args[0]) cnt++;
+      return { results: [{ cnt }] };
+    }
+    if (s.startsWith("select realm, faction, key, name, role, last_open, place, confirmed_day, added_by from names")) {
+      const r = names.get(`${args[0]}\0${args[1]}\0${args[2]}`);
+      return { results: r ? [r] : [] };
+    }
+    if (s.startsWith("select realm, key, why, by_install from removed")) {
+      const r = removed.get(`${args[0]}\0${args[1]}`);
+      return { results: r ? [r] : [] };
+    }
+    if (s.startsWith("insert into names")) {
+      const [realm, faction, key, name, role, confirmedDay, addedBy] = args;
+      names.set(`${realm}\0${faction}\0${key}`, {
+        realm, faction, key, name, role, last_open: 0, place: 0, confirmed_day: confirmedDay, added_by: addedBy,
+      });
+      return { success: true, meta: { changes: 1 } };
+    }
+    if (s.startsWith("update names set name = ?, role = ?, confirmed_day = ?")) {
+      const [name, role, confirmedDay, realm, faction, key] = args;
+      const cur = names.get(`${realm}\0${faction}\0${key}`);
+      if (cur) { cur.name = name; cur.role = role; cur.confirmed_day = confirmedDay; }
+      return { success: true, meta: { changes: cur ? 1 : 0 } };
+    }
+    if (s.startsWith("update names set last_open = ?, place = ?")) {
+      const [at, place, realm, faction, key] = args;
+      const cur = names.get(`${realm}\0${faction}\0${key}`);
+      if (cur && cur.role === "d" && (cur.last_open < at || (cur.last_open === at && cur.place !== place))) {
+        cur.last_open = at;
+        cur.place = place;
+        return { success: true, meta: { changes: 1 } };
+      }
+      return { success: true, meta: { changes: 0 } };
+    }
+    if (s.startsWith("insert into lists")) {
+      const [realm, faction] = args;
+      const cur = lists.get(`${realm}\0${faction}`) || { dirty: 1, ver: 0 };
+      cur.dirty = 1;
+      cur.ver += 1;
+      lists.set(`${realm}\0${faction}`, cur);
+      return { success: true, meta: { changes: 1 } };
+    }
+    if (s.startsWith("insert into installs")) {
+      const [hash, day, seenCount] = args;
+      const k = `${hash}\0${day}`;
+      const cur = installs.get(k) || { hash, day, sends: 0, seen: 0 };
+      cur.sends += 1;
+      cur.seen += seenCount;
+      installs.set(k, cur);
+      return { success: true, meta: { changes: 1 } };
+    }
+    return { results: [], success: true, meta: { changes: 0 } };
+  }
+
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            _sql: sql,
+            _args: args,
+            async first() { return execStmt(sql, args).results?.[0] || null; },
+            async all() { return execStmt(sql, args); },
+            async run() { return execStmt(sql, args); },
+          };
+        },
+      };
+    },
+    async batch(stmts) {
+      batchCalls += 1;
+      return stmts.map((st) => execStmt(st._sql, st._args));
+    },
+  };
+
+  const store = createD1Store(db);
+
+  // 12-char first send of the day
+  const chars12 = [];
+  for (let i = 0; i < 12; i++) {
+    const ch = String.fromCharCode(65 + i);
+    chars12.push({ name: `Driver ${ch}name`, realm: "EU-PvE", faction: "H", role: "d", key: `driver ${ch.toLowerCase()}name`, relist: false });
+  }
+  const r1 = await store.applySend({
+    installHash: "h1",
+    today: 20430,
+    off: [],
+    chars: chars12,
+    seen: [],
+    maxChars: 50,
+    maxDailyWrites: 50000,
+  });
+  assert.equal(r1.rateLimited, false);
+  assert.equal(batchCalls, 2);
+  assert.ok(stmtExecs < 50, `expected < 50 D1 invocations, got ${stmtExecs}`);
+  assert.equal(lists.get("EU-PvE\0H").ver, 1);
+
+  // Repeat 5-char + 200-sighting send (first sighting new, remaining 199 for same driver deduplicated/no-op)
+  batchCalls = 0;
+  stmtExecs = 0;
+  const seen200 = [];
+  for (let i = 0; i < 200; i++) {
+    seen200.push({ name: "Driver Aname", realm: "EU-PvE", faction: "H", key: "driver aname", at: 1765000000 + i, place: 1 });
+  }
+  const r2 = await store.applySend({
+    installHash: "h1",
+    today: 20430,
+    off: [],
+    chars: chars12.slice(0, 5),
+    seen: seen200,
+    maxChars: 50,
+    maxDailyWrites: 50000,
+  });
+  assert.equal(r2.rateLimited, false);
+  assert.equal(batchCalls, 2);
+  assert.ok(stmtExecs < 50, `expected < 50 D1 invocations, got ${stmtExecs}`);
+  assert.equal(names.get("EU-PvE\0H\0driver aname").last_open, 1765000199);
+
+  // Repeat exact same 5-char + same sighting -> 0 name writes, 0 list dirty marks (only recordSend + daily budget)
+  batchCalls = 0;
+  stmtExecs = 0;
+  const verBefore = lists.get("EU-PvE\0H").ver;
+  await store.applySend({
+    installHash: "h1",
+    today: 20430,
+    off: [],
+    chars: chars12.slice(0, 5),
+    seen: [seen200[199]],
+    maxChars: 50,
+    maxDailyWrites: 50000,
+  });
+  assert.equal(batchCalls, 2);
+  assert.equal(lists.get("EU-PvE\0H").ver, verBefore);
+});

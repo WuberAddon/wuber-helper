@@ -15,8 +15,13 @@ export const ROLES = Object.freeze(["d", "r", "c"]);
 export const MAX_BODY_BYTES = 16384;
 export const MAX_CHARS_PER_INSTALL = 50;
 export const MAX_SENDS_PER_DAY = 60;
+export const MAX_SENDS_PER_ADDR_HOUR = 60;
+export const MAX_DAILY_WRITES = 50000;
 export const MAX_SEEN_PER_DAY = 1000;
 export const MAX_SEEN_PER_SEND = 200;
+export const MAX_SEEN_FUTURE_SKEW_SEC = 600;
+export const SEEN_WINDOW_SEC = 30 * 86400;
+export const MAX_SEEN_PLACE = 100000;
 export const MAX_TAKEOFF_PER_HOUR = 20;
 export const ALLOWED_TAKEOFF_ORIGIN = "https://wuber.io";
 
@@ -75,7 +80,7 @@ export function checkOffEntry(entry) {
   return { name, key: nameKey(name), realm, faction };
 }
 
-export function checkSeenEntry(entry) {
+export function checkSeenEntry(entry, nowSec) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
   const name = checkName(entry.name);
   const realm = checkRealm(entry.realm);
@@ -84,7 +89,11 @@ export function checkSeenEntry(entry) {
   const place = entry.place === undefined ? 0 : entry.place;
   if (!name || !realm || !faction) return null;
   if (!Number.isInteger(at) || at < 0) return null;
-  if (!Number.isInteger(place) || place < 0) return null;
+  if (typeof nowSec === "number") {
+    if (at > nowSec + MAX_SEEN_FUTURE_SKEW_SEC) return null;
+    if (at < Math.max(0, nowSec - SEEN_WINDOW_SEC)) return null;
+  }
+  if (!Number.isInteger(place) || place < 0 || place > MAX_SEEN_PLACE) return null;
   return { name, key: nameKey(name), realm, faction, at, place };
 }
 
