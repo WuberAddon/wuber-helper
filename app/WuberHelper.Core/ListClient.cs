@@ -1,0 +1,91 @@
+using System.Text;
+using System.Text.Json;
+
+namespace WuberHelper.Core;
+
+public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null);
+
+public sealed class ListClient : IDisposable
+{
+    private readonly HttpClient _http;
+    private readonly ServiceEndpoints _endpoints;
+    private readonly bool _ownsClient;
+
+    public ListClient(HttpClient httpClient, ServiceEndpoints? endpoints = null)
+    {
+        _http = httpClient;
+        _http.Timeout = TimeSpan.FromSeconds(15);
+        _endpoints = endpoints ?? ServiceEndpoints.BuiltIn;
+    }
+
+    public ListClient(HttpMessageHandler handler, ServiceEndpoints? endpoints = null) : this(new HttpClient(handler), endpoints) => _ownsClient = true;
+
+    public static RealmList? ParseAndValidateList(string json, string expectedRealm, string expectedFaction)
+    {
+        if (!ListRules.IsValidRealmType(expectedRealm) || !ListRules.IsValidFaction(expectedFaction)) return null;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (!root.TryGetProperty("v", out JsonElement vEl) || !vEl.TryGetInt32(out int v) || v != 1) return null;
+            if (!root.TryGetProperty("made", out JsonElement mEl) || !mEl.TryGetInt64(out long made) || made < 0) return null;
+            if (!root.TryGetProperty("realm", out JsonElement rEl) || rEl.GetString() != expectedRealm) return null;
+            if (!root.TryGetProperty("faction", out JsonElement fEl) || fEl.GetString() != expectedFaction) return null;
+            if (!root.TryGetProperty("names", out JsonElement nEl) || nEl.ValueKind != JsonValueKind.Array) return null;
+
+            List<ListEntry> entries = new();
+            foreach (JsonElement item in nEl.EnumerateArray())
+            {
+                if (entries.Count >= DataFileWriter.MaxEntriesPerList) break;
+                if (item.ValueKind != JsonValueKind.Array || item.GetArrayLength() < 4) continue;
+                string? name = item[0].ValueKind == JsonValueKind.String ? item[0].GetString() : null;
+                string? role = item[1].ValueKind == JsonValueKind.String ? item[1].GetString() : null;
+                if (!NameValidator.IsValidName(name) || !ListRules.IsValidRole(role)) continue;
+                if (!item[2].TryGetInt64(out long heard) || heard < 0 || !item[3].TryGetInt32(out int place) || place < 0) continue;
+                entries.Add(new ListEntry(name!, role!, heard, place));
+            }
+            return new RealmList(1, made, expectedRealm, expectedFaction, entries);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public async Task<RealmList?> FetchListAsync(string realm, string faction, CancellationToken ct = default)
+    {
+        if (!ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) return null;
+        try
+        {
+            using HttpResponseMessage res = await _http.GetAsync($"{_endpoints.Lists.TrimEnd('/')}/{realm}/{faction}.json", ct);
+            return res.IsSuccessStatusCode ? ParseAndValidateList(await res.Content.ReadAsStringAsync(ct), realm, faction) : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
+    }
+
+    public Task<ApiResponse> SendAsync(string jsonBody, CancellationToken ct = default) =>
+        PostJsonAsync($"{_endpoints.Service.TrimEnd('/')}/v1/send", jsonBody, ct);
+
+    public Task<ApiResponse> ForgetAsync(string installId, CancellationToken ct = default) =>
+        PostJsonAsync($"{_endpoints.Service.TrimEnd('/')}/v1/forget", PayloadBuilder.SerializeForget(new ForgetPayload(1, installId)), ct);
+
+    private async Task<ApiResponse> PostJsonAsync(string url, string jsonBody, CancellationToken ct)
+    {
+        try
+        {
+            using var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+            using HttpResponseMessage res = await _http.PostAsync(url, content, ct);
+            bool ok = res.IsSuccessStatusCode;
+            string? why = null;
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.TryGetProperty("ok", out JsonElement okEl) && okEl.ValueKind is JsonValueKind.True or JsonValueKind.False) ok = ok && okEl.GetBoolean();
+                if (doc.RootElement.TryGetProperty("why", out JsonElement whyEl) && whyEl.ValueKind == JsonValueKind.String) why = whyEl.GetString();
+            }
+            catch (JsonException) { }
+            return new ApiResponse(ok, (int)res.StatusCode, why);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ApiResponse(false, 0, null, ex.Message); }
+    }
+
+    public void Dispose() { if (_ownsClient) _http.Dispose(); }
+}

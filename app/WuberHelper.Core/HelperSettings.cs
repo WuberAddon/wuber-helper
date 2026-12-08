@@ -1,0 +1,88 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace WuberHelper.Core;
+
+public static class ListRules
+{
+    public static readonly IReadOnlyList<string> RealmTypes = ["EU-PvE", "EU-PvP", "EU-RP", "EU-HC", "US-PvE", "US-PvP", "US-RP", "US-HC"];
+    public static readonly IReadOnlyList<string> Factions = ["H", "A"];
+    public static readonly IReadOnlyList<string> Roles = ["d", "r", "c"];
+    public static bool IsValidRealmType(string? r) => r is not null && RealmTypes.Contains(r);
+    public static bool IsValidFaction(string? f) => f is not null && Factions.Contains(f);
+    public static bool IsValidRole(string? role) => role is not null && Roles.Contains(role);
+}
+
+public sealed class CharacterChoice
+{
+    public string Name { get; set; } = string.Empty;
+    public string Realm { get; set; } = string.Empty;
+    public string Faction { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+    public bool Ticked { get; set; }
+    public bool WasListed { get; set; }
+}
+
+public sealed record ServiceEndpoints([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("service")] string Service, [property: JsonPropertyName("lists")] string Lists)
+{
+    public const string RemoteSettingsUrl = "https://wuber.io/assets/helper/settings.json";
+    public static readonly ServiceEndpoints BuiltIn = new(1, "https://helper.wuber.io", "https://helper.wuber.io/v1/list/");
+}
+
+public sealed class HelperSettings
+{
+    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
+    public string Install { get; set; } = string.Empty;
+    public string? GameFolder { get; set; }
+    public bool Paused { get; set; }
+    public bool StartWithWindows { get; set; }
+    public List<CharacterChoice> Characters { get; set; } = new();
+    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "settings.json");
+
+    public static HelperSettings Load(string? path = null)
+    {
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        HelperSettings? s = null;
+        if (File.Exists(target))
+        {
+            try { s = JsonSerializer.Deserialize<HelperSettings>(File.ReadAllText(target)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        }
+        s ??= new HelperSettings();
+        if (s.Install.Length != 32 || !s.Install.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
+        {
+            s.Install = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+            s.Save(target);
+        }
+        return s;
+    }
+
+    public void Save(string? path = null)
+    {
+        string target = string.IsNullOrWhiteSpace(path) ? DefaultPath : path;
+        string? dir = Path.GetDirectoryName(target);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string tmp = target + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
+        File.Move(tmp, target, overwrite: true);
+    }
+
+    public static async Task<ServiceEndpoints> FetchEndpointsAsync(HttpClient? httpClient = null, CancellationToken ct = default)
+    {
+        bool owns = httpClient is null;
+        HttpClient client = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        try
+        {
+            using HttpResponseMessage res = await client.GetAsync(ServiceEndpoints.RemoteSettingsUrl, ct);
+            if (!res.IsSuccessStatusCode) return ServiceEndpoints.BuiltIn;
+            ServiceEndpoints? p = JsonSerializer.Deserialize<ServiceEndpoints>(await res.Content.ReadAsStringAsync(ct));
+            if (p is { V: 1 } && IsHttps(p.Service) && IsHttps(p.Lists)) return p;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { }
+        finally { if (owns) client.Dispose(); }
+        return ServiceEndpoints.BuiltIn;
+    }
+
+    private static bool IsHttps(string? url) => Uri.TryCreate(url, UriKind.Absolute, out Uri? u) && u.Scheme == Uri.UriSchemeHttps;
+}

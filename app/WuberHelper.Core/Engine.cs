@@ -1,0 +1,68 @@
+namespace WuberHelper.Core;
+
+public sealed class Engine(HelperSettings settings, ListClient client, SendLog sendLog, string? settingsPath = null, Func<DateTimeOffset>? clock = null)
+{
+    private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    private readonly Dictionary<(string Realm, string Faction), RealmList> _heldLists = new();
+
+    public void SeedHeldList(RealmList list) => _heldLists[(list.Realm, list.Faction)] = list;
+
+    public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
+    {
+        if (settings.Paused) return false;
+        SendPayload payload = PayloadBuilder.Build(snapshots, settings, _heldLists);
+        string json = PayloadBuilder.Serialize(payload);
+        ApiResponse res = await client.SendAsync(json, ct);
+        sendLog.Append(_clock(), res.StatusCode, json);
+        if (res.Ok)
+        {
+            var sentSet = payload.Chars.Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
+            var offSet = payload.Off.Select(o => (o.Name.ToLowerInvariant(), o.Realm, o.Faction)).ToHashSet();
+            foreach (CharacterChoice ch in settings.Characters)
+            {
+                var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
+                if (sentSet.Contains(k)) ch.WasListed = true;
+                else if (offSet.Contains(k)) ch.WasListed = false;
+            }
+            if (settingsPath is not null) settings.Save(settingsPath);
+        }
+        await RefreshAsync(gameClientFolder, interfaceVersion, ct);
+        return true;
+    }
+
+    public async Task<bool> RefreshAsync(string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
+    {
+        if (settings.Paused) return false;
+        var targets = settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
+        bool any = false;
+        foreach ((string realm, string faction) in targets)
+        {
+            RealmList? list = await client.FetchListAsync(realm, faction, ct);
+            if (list is null) continue;
+            _heldLists[(realm, faction)] = list;
+            any = true;
+        }
+        if (any) DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets);
+        return any;
+    }
+
+    public async Task<bool> OnSavedFileChangedAsync(string savedFilePath, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
+    {
+        if (settings.Paused) return false;
+        SavedFileReadResult read = SavedFileReader.ReadFile(savedFilePath);
+        return read.Success && read.Snapshot is not null && await SyncAsync([read.Snapshot], gameClientFolder, interfaceVersion, ct);
+    }
+
+    public void AttachWatcher(SavedFileWatcher watcher, string gameClientFolder, int? interfaceVersion) =>
+        watcher.FileChanged += path => _ = OnSavedFileChangedAsync(path, gameClientFolder, interfaceVersion);
+
+    public async Task<ApiResponse> ForgetAsync(CancellationToken ct = default)
+    {
+        string json = PayloadBuilder.SerializeForget(new ForgetPayload(1, settings.Install));
+        ApiResponse res = await client.ForgetAsync(settings.Install, ct);
+        sendLog.Append(_clock(), res.StatusCode, json);
+        foreach (CharacterChoice c in settings.Characters) { c.Ticked = false; c.WasListed = false; }
+        if (settingsPath is not null) settings.Save(settingsPath);
+        return res;
+    }
+}
