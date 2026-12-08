@@ -1,0 +1,92 @@
+export const REALMS = Object.freeze([
+  "EU-PvE",
+  "EU-PvP",
+  "EU-RP",
+  "EU-HC",
+  "US-PvE",
+  "US-PvP",
+  "US-RP",
+  "US-HC",
+]);
+
+export const FACTIONS = Object.freeze(["H", "A"]);
+export const ROLES = Object.freeze(["d", "r", "c"]);
+
+export const MAX_BODY_BYTES = 16384;
+export const MAX_CHARS_PER_INSTALL = 50;
+export const MAX_SENDS_PER_DAY = 60;
+export const MAX_SEEN_PER_DAY = 1000;
+export const MAX_SEEN_PER_SEND = 200;
+export const MAX_TAKEOFF_PER_HOUR = 20;
+export const ALLOWED_TAKEOFF_ORIGIN = "https://wuber.io";
+
+const REALM_SET = new Set(REALMS);
+const FACTION_SET = new Set(FACTIONS);
+const ROLE_SET = new Set(ROLES);
+const NAME_RE = /^[\p{L}][\p{L}'-]* [\p{L}][\p{L}'-]*$/u;
+const INSTALL_RE = /^[0-9a-f]{32}$/;
+
+/** Validate a two-word character name (max 40 chars); return it or null. */
+export function checkName(v) {
+  if (typeof v !== "string" || v.length === 0 || v.length > 40) return null;
+  return NAME_RE.test(v) ? v : null;
+}
+
+/** Lowercase comparison key for a validated character name. */
+export function nameKey(name) {
+  return name.toLowerCase();
+}
+
+export function checkRealm(v) {
+  return typeof v === "string" && REALM_SET.has(v) ? v : null;
+}
+
+export function checkFaction(v) {
+  return typeof v === "string" && FACTION_SET.has(v) ? v : null;
+}
+
+export function checkRole(v) {
+  return typeof v === "string" && ROLE_SET.has(v) ? v : null;
+}
+
+export function checkInstall(v) {
+  if (typeof v !== "string") return null;
+  const low = v.toLowerCase();
+  return INSTALL_RE.test(low) ? low : null;
+}
+
+export function checkCharEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const name = checkName(entry.name);
+  const realm = checkRealm(entry.realm);
+  const faction = checkFaction(entry.faction);
+  const role = checkRole(entry.role);
+  if (!name || !realm || !faction || !role) return null;
+  return { name, key: nameKey(name), realm, faction, role };
+}
+
+export function checkOffEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const name = checkName(entry.name);
+  const realm = checkRealm(entry.realm);
+  const faction = checkFaction(entry.faction);
+  if (!name || !realm || !faction) return null;
+  return { name, key: nameKey(name), realm, faction };
+}
+
+export function checkSeenEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+  const name = checkName(entry.name);
+  const realm = checkRealm(entry.realm);
+  const faction = checkFaction(entry.faction);
+  const at = entry.at;
+  const place = entry.place === undefined ? 0 : entry.place;
+  if (!name || !realm || !faction) return null;
+  if (!Number.isInteger(at) || at < 0) return null;
+  if (!Number.isInteger(place) || place < 0) return null;
+  return { name, key: nameKey(name), realm, faction, at, place };
+}
+
+export function utcDay(epochSec) {
+  return Math.floor(epochSec / 86400);
+}

@@ -1,0 +1,101 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHandler } from "../src/routes.js";
+import { createFakeStore } from "../src/store-fake.js";
+
+const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt" };
+
+function makeChars(count, prefix = "Alpha") {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const letters = String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26));
+    out.push({ name: `${prefix} ${letters}name`, realm: "EU-PvE", faction: "H", role: "r" });
+  }
+  return out;
+}
+
+function post(path, body, headers = {}) {
+  return new Request(`https://example.workers.dev${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+test("enforces 50 chars per install, 200 seen per send, 60 sends per day, and 16 KB body limit", async () => {
+  const store = createFakeStore();
+  const handler = createHandler({ store, env: ENV, now: () => 1765091400 });
+
+  // 51st character dropped
+  const chars51 = makeChars(51);
+  const res51 = await handler(post("/v1/send", { v: 1, install: INSTALL_A, chars: chars51 }));
+  assert.equal(res51.status, 200);
+  assert.equal(store.countNamesSync(), 50);
+
+  // 17 KB body -> 413
+  const huge = { v: 1, install: INSTALL_A, pad: "x".repeat(17 * 1024) };
+  const res413 = await handler(post("/v1/send", huge));
+  assert.equal(res413.status, 413);
+
+  // 201st sighting in a send dropped
+  await handler(
+    post("/v1/send", {
+      v: 1,
+      install: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      chars: [{ name: "Driver One", realm: "EU-PvE", faction: "H", role: "d" }],
+    }),
+  );
+  const seen201 = [];
+  for (let i = 1; i <= 201; i++) {
+    seen201.push({ name: "Driver One", realm: "EU-PvE", faction: "H", at: 1765000000 + i, place: 0 });
+  }
+  await handler(post("/v1/send", { v: 1, install: INSTALL_A, seen: seen201 }));
+  assert.equal(store.getName("EU-PvE", "H", "driver one").last_open, 1765000200);
+
+  // 61st send of the day -> 429 (we already did 2 valid sends for INSTALL_A: chars51 and seen201)
+  for (let i = 3; i <= 60; i++) {
+    const r = await handler(post("/v1/send", { v: 1, install: INSTALL_A, chars: [] }));
+    assert.equal(r.status, 200);
+  }
+  const res61 = await handler(post("/v1/send", { v: 1, install: INSTALL_A, chars: [] }));
+  assert.equal(res61.status, 429);
+});
+
+test("takeoff rate limits 20 per hour per hashed address and never stores raw IP or install id", async () => {
+  const store = createFakeStore();
+  let nowSec = 1765091400;
+  const handler = createHandler({ store, env: ENV, now: () => nowSec });
+  const ip = "203.0.113.42";
+
+  await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_A,
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
+    }, { "cf-connecting-ip": ip }),
+  );
+
+  for (let i = 1; i <= 20; i++) {
+    const r = await handler(
+      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": ip }),
+    );
+    assert.equal(r.status, 200);
+  }
+  const r21 = await handler(
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": ip }),
+  );
+  assert.equal(r21.status, 429);
+
+  // Resets in next hour
+  nowSec += 3600;
+  const rNextHour = await handler(
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": ip }),
+  );
+  assert.equal(rNextHour.status, 200);
+
+  // Privacy invariant: no raw IP and no raw install ID in any store write
+  const serializedWrites = JSON.stringify(store.writes);
+  assert.equal(serializedWrites.includes(ip), false);
+  assert.equal(serializedWrites.includes(INSTALL_A), false);
+});
