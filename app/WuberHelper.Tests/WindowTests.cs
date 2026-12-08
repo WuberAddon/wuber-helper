@@ -1,0 +1,821 @@
+using System.Drawing;
+using System.Windows.Forms;
+using WuberHelper.Core;
+using Xunit;
+
+namespace WuberHelper.Tests;
+
+public sealed class WindowTests
+{
+    private sealed class FakeEngine(HelperSettings settings, GameInstallInfo gameInfo, IReadOnlyList<AccountSnapshot> snapshots) : IHelperEngine
+    {
+        public int SyncCount { get; private set; }
+        public int ForgetCount { get; private set; }
+        public HelperSettings Settings { get; } = settings;
+        public GameInstallInfo GameInfo { get; } = gameInfo;
+        public Dictionary<(string Realm, string Faction), RealmList> MutableHeldLists { get; } = new();
+        public List<string> MutableSendLog { get; } = new();
+        public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => MutableHeldLists;
+        public DateTimeOffset? LastFetchedAt => null;
+        public IReadOnlyList<string> ReadSendLog() => MutableSendLog;
+        public void SetPaused(bool paused) => Settings.Paused = paused;
+        public Task<bool> SyncAsync(CancellationToken ct = default) { SyncCount++; return Task.FromResult(true); }
+        public Task<bool> RefreshAsync(CancellationToken ct = default) => Task.FromResult(true);
+        public Task<ApiResponse> ForgetAsync(CancellationToken ct = default) { ForgetCount++; return Task.FromResult(new ApiResponse(true, 200, null)); }
+        public void UpdateGameFolder(string? folder) { }
+        public IReadOnlyList<AccountSnapshot> ReadSnapshots() => snapshots;
+        public void SaveSettings() { }
+    }
+
+    private sealed class FakeStartupRegistry : IStartupRegistry
+    {
+        public Dictionary<string, string> HkcuRunValues { get; } = new(StringComparer.Ordinal);
+        public bool IsEnabled() => HkcuRunValues.ContainsKey("WuberHelper");
+        public void SetEnabled(bool enabled)
+        {
+            if (enabled) HkcuRunValues["WuberHelper"] = "\"WuberHelper.exe\"";
+            else HkcuRunValues.Remove("WuberHelper");
+        }
+    }
+
+    private static void RunSta(Action action)
+    {
+        Exception? error = null;
+        var t = new Thread(() =>
+        {
+            Application.EnableVisualStyles();
+            try { action(); }
+            catch (Exception ex) { error = ex; }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        if (error is not null) throw new AggregateException(error);
+    }
+
+    private static void ShowOffScreen(Form form)
+    {
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(-20000, -20000);
+        form.ShowInTaskbar = false;
+        form.Show();
+    }
+
+    private static FakeEngine CreateFirstRunEngine()
+    {
+        var settings = new HelperSettings { Install = new string('a', 32) };
+        var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+        var snap = new AccountSnapshot("ACC1", "EU-PvE", [
+            new CharacterRecord("Mia Farwalker", "EU-PvE", true, true),
+            new CharacterRecord("Dan Oakhollow", "EU-PvE", true, false),
+            new CharacterRecord("Hidden Bob", "EU-PvE", false, true)
+        ], Array.Empty<DriverSighting>());
+        return new FakeEngine(settings, game, [snap]);
+    }
+
+    [Fact]
+    public void FirstRun_JoinNotPressedSendsNothing_PressedSendsOnce()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+            Assert.Equal(0, engine.SyncCount);
+            form.joinButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(1, engine.SyncCount);
+        });
+    }
+
+    [Fact]
+    public void FirstRun_ListMeOffDisabled_ListMeOnEnabled()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+
+            CheckBox? driverBox = form.GetCharacterCheckBox("Mia Farwalker");
+            CheckBox? riderBox = form.GetCharacterCheckBox("Dan Oakhollow");
+            CheckBox? offBox = form.GetCharacterCheckBox("Hidden Bob");
+
+            Assert.NotNull(driverBox);
+            Assert.True(driverBox!.Enabled);
+            Assert.True(driverBox.Checked);
+
+            Assert.NotNull(riderBox);
+            Assert.True(riderBox!.Enabled);
+            Assert.False(riderBox.Checked);
+
+            Assert.NotNull(offBox);
+            Assert.False(offBox!.Enabled);
+            Assert.False(offBox.Checked);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_PauseTogglesEngineAndButtonText()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            var reg = new FakeStartupRegistry();
+            using var form = new MainWindow(engine, reg);
+            ShowOffScreen(form);
+
+            Assert.False(engine.Settings.Paused);
+            Assert.Equal("Pause", form.pauseButton.Text);
+
+            form.pauseButton.PerformClick();
+            Assert.True(engine.Settings.Paused);
+            Assert.Equal("Resume", form.pauseButton.Text);
+
+            form.pauseButton.PerformClick();
+            Assert.False(engine.Settings.Paused);
+            Assert.Equal("Pause", form.pauseButton.Text);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ForgetChecksConfirmationBothWays()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            var reg = new FakeStartupRegistry();
+            bool answer = false;
+            using var form = new MainWindow(engine, reg, _ => answer);
+            ShowOffScreen(form);
+
+            form.forgetButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(0, engine.ForgetCount);
+
+            answer = true;
+            form.forgetButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(1, engine.ForgetCount);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_StartWithWindowsOffByDefault_TogglesSingleHkcuValue()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            var reg = new FakeStartupRegistry();
+            using var form = new MainWindow(engine, reg);
+            ShowOffScreen(form);
+
+            Assert.False(form.startWithWindowsCheckBox.Checked);
+            Assert.Empty(reg.HkcuRunValues);
+
+            form.startWithWindowsCheckBox.Checked = true;
+            Assert.True(reg.IsEnabled());
+            Assert.Single(reg.HkcuRunValues);
+
+            form.startWithWindowsCheckBox.Checked = false;
+            Assert.False(reg.IsEnabled());
+            Assert.Empty(reg.HkcuRunValues);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_PluralsAndLastSentExactText()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            var reg = new FakeStartupRegistry();
+            engine.MutableHeldLists[("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H", [
+                new("Mia Farwalker", "d", 1765091400, 3),
+                new("Dan Oakhollow", "r", 0, 0),
+                new("Zed Clicker", "c", 0, 0)
+            ]);
+
+            using var form = new MainWindow(engine, reg);
+            ShowOffScreen(form);
+
+            Assert.Equal("Nothing sent yet.", form.GetSentText());
+            Assert.Contains("EU-PvE Horde: 1 driver, 1 rider, 1 clicker", form.GetListSummaryText());
+
+            engine.MutableHeldLists[("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H", [
+                new("Mia Farwalker", "d", 1765091400, 3),
+                new("Tia Stonepath", "d", 1765091000, 1),
+                new("Dan Oakhollow", "r", 0, 0),
+                new("Ben Rider", "r", 0, 0),
+                new("Sam Rider", "r", 0, 0),
+                new("Zed Clicker", "c", 0, 0),
+                new("Kay Clicker", "c", 0, 0)
+            ]);
+            DateTimeOffset dt1 = new(2026, 12, 8, 1, 9, 0, TimeSpan.Zero);
+            engine.MutableSendLog.Add($"{dt1:yyyy-MM-ddTHH:mm:ssZ}\t200\t{{\"chars\":[{{}}],\"seen\":[{{}}]}}");
+            form.RefreshView();
+
+            Assert.Contains("EU-PvE Horde: 2 drivers, 3 riders, 2 clickers", form.GetListSummaryText());
+            Assert.Equal($"Last sent at {dt1.LocalDateTime:HH:mm}: 1 of your names, 1 driver you heard who is on the list", form.GetSentText());
+
+            DateTimeOffset dt2 = new(2026, 12, 8, 2, 15, 0, TimeSpan.Zero);
+            engine.MutableSendLog.Add($"{dt2:yyyy-MM-ddTHH:mm:ssZ}\t200\t{{\"chars\":[{{}},{{}}],\"seen\":[{{}},{{}},{{}}]}}");
+            form.RefreshView();
+
+            Assert.Equal($"Last sent at {dt2.LocalDateTime:HH:mm}: 2 of your names, 3 drivers you heard who are on the list", form.GetSentText());
+        });
+    }
+
+    [Fact]
+    public void BothWindows_ListMeOffIsQuoted()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            ShowOffScreen(firstRun);
+            Assert.Equal("Hidden Bob (\"List me\" is off in Wuber)", firstRun.GetCharacterCheckBox("Hidden Bob")!.Text);
+
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Hidden Bob", Realm = "EU-PvE", Faction = "H", Role = "d" });
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(main);
+            Assert.Equal("\"List me\" is off in Wuber", main.GetCharacterStatusText("Hidden Bob"));
+        });
+    }
+
+    private static string DescribeControl(Control c) =>
+        string.IsNullOrEmpty(c.Name) ? $"{c.GetType().Name}('{c.Text}')" : c.Name;
+
+    private static void ApplyFallbackFont(Control root, float scale)
+    {
+        root.Font = new Font("Arial", root.Font.Size * scale, root.Font.Style);
+        foreach (Control child in root.Controls)
+        {
+            ApplyFallbackFont(child, scale);
+        }
+    }
+
+    private static void AssertNoControlsClipped(Control container)
+    {
+        foreach (Control c in container.Controls)
+        {
+            if (!c.Visible) continue;
+            string who = DescribeControl(c);
+            Assert.True(c.Left >= 0 && c.Top >= 0, $"Control '{who}' starts outside parent ({c.Left},{c.Top})");
+            Assert.True(c.Right <= container.ClientSize.Width + 1, $"Control '{who}' right {c.Right} exceeds parent width {container.ClientSize.Width}");
+            Assert.True(c.Bottom <= container.ClientSize.Height + 1, $"Control '{who}' bottom {c.Bottom} exceeds parent height {container.ClientSize.Height}");
+
+            if (c is Label lbl && !string.IsNullOrEmpty(lbl.Text))
+            {
+                Assert.True(lbl.Width >= lbl.PreferredSize.Width, $"Label '{who}' width {lbl.Width} < preferred {lbl.PreferredSize.Width}");
+            }
+            else if (c is Button btn && !string.IsNullOrEmpty(btn.Text))
+            {
+                Size measured = TextRenderer.MeasureText(btn.Text, btn.Font, Size.Empty, TextFormatFlags.NoPadding);
+                Assert.True(btn.ClientSize.Width >= measured.Width, $"Button '{who}' width {btn.ClientSize.Width} < measured {measured.Width}");
+            }
+            else if (c is CheckBox chk && !string.IsNullOrEmpty(chk.Text))
+            {
+                Assert.True(chk.Width >= chk.PreferredSize.Width, $"CheckBox '{who}' width {chk.Width} < preferred {chk.PreferredSize.Width}");
+            }
+
+            if (c.HasChildren) AssertNoControlsClipped(c);
+        }
+    }
+
+    [Fact]
+    public void FirstRunWindow_NoControlClippedAt100And150PercentScaling()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form100 = new FirstRunWindow(engine);
+            ShowOffScreen(form100);
+            Application.DoEvents();
+            AssertNoControlsClipped(form100);
+            AssertContentMarginsAtLeast20Px(form100);
+
+            using var form150 = new FirstRunWindow(engine);
+            form150.SuspendLayout();
+            form150.Font = new Font(form150.Font.FontFamily, form150.Font.Size * 1.5f, form150.Font.Style);
+            form150.Scale(new SizeF(1.5f, 1.5f));
+            form150.ResumeLayout(true);
+            ShowOffScreen(form150);
+            Application.DoEvents();
+            AssertNoControlsClipped(form150);
+            AssertContentMarginsAtLeast20Px(form150);
+
+            using var formWide = new FirstRunWindow(engine);
+            formWide.SuspendLayout();
+            ApplyFallbackFont(formWide, 1.15f);
+            formWide.ResumeLayout(true);
+            ShowOffScreen(formWide);
+            Application.DoEvents();
+            AssertNoControlsClipped(formWide);
+            AssertContentMarginsAtLeast20Px(formWide);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_NoControlClippedAt100And150PercentScaling()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = false, WasListed = false });
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Hidden Bob", Realm = "EU-PvE", Faction = "H", Role = "d" });
+            engine.MutableHeldLists[("EU-PvE", "H")] = new RealmList(1, 1765093320, "EU-PvE", "H", [
+                new("Mia Farwalker", "d", 1765091400, 3),
+                new("Dan Oakhollow", "r", 0, 0),
+                new("Zed Clicker", "c", 0, 0)
+            ]);
+            engine.MutableSendLog.Add($"{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ}\t200\t{{\"chars\":[{{}}],\"seen\":[{{}}]}}");
+
+            using var form100 = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form100);
+            Application.DoEvents();
+            AssertNoControlsClipped(form100);
+            AssertContentMarginsAtLeast20Px(form100);
+
+            using var form150 = new MainWindow(engine, new FakeStartupRegistry());
+            form150.SuspendLayout();
+            form150.Font = new Font(form150.Font.FontFamily, form150.Font.Size * 1.5f, form150.Font.Style);
+            form150.Scale(new SizeF(1.5f, 1.5f));
+            form150.ResumeLayout(true);
+            ShowOffScreen(form150);
+            Application.DoEvents();
+            AssertNoControlsClipped(form150);
+            AssertContentMarginsAtLeast20Px(form150);
+
+            using var formWide = new MainWindow(engine, new FakeStartupRegistry());
+            formWide.SuspendLayout();
+            ApplyFallbackFont(formWide, 1.15f);
+            formWide.ResumeLayout(true);
+            ShowOffScreen(formWide);
+            Application.DoEvents();
+            AssertNoControlsClipped(formWide);
+            AssertContentMarginsAtLeast20Px(formWide);
+        });
+    }
+
+    [Fact]
+    public void BothWindows_FramelessThemeChromeAndAccessibility()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                Assert.Equal(FormBorderStyle.None, form.FormBorderStyle);
+                Assert.True(form.ShowInTaskbar);
+                Assert.NotNull(form.Icon);
+                Assert.Equal("minimiseButton", form.minimiseButton.Name);
+                Assert.Equal("Minimise", form.minimiseButton.AccessibleName);
+                Assert.True(form.minimiseButton.TabStop);
+                Assert.Equal("closeButton", form.closeButton.Name);
+                Assert.Equal("Close", form.closeButton.AccessibleName);
+                Assert.True(form.closeButton.TabStop);
+                Assert.Same(form.closeButton, form.CancelButton);
+            }
+        });
+    }
+
+    [Fact]
+    public void MainWindow_CloseButtonHidesToTray_UnlessAllowClose()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Assert.True(form.Visible);
+
+            form.closeButton.PerformClick();
+            Application.DoEvents();
+            Assert.False(form.Visible);
+            Assert.False(form.IsDisposed);
+
+            form.Show();
+            form.AllowClose = true;
+            form.closeButton.PerformClick();
+            Application.DoEvents();
+            Assert.True(form.IsDisposed);
+        });
+    }
+
+    [Fact]
+    public void FirstRunWindow_CloseButtonExitsWindow()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+            Assert.True(form.Visible);
+            Assert.False(form.IsDisposed);
+
+            form.closeButton.PerformClick();
+            Application.DoEvents();
+            Assert.True(form.IsDisposed);
+        });
+    }
+
+    [Fact]
+    public void BothWindows_MinimiseButtonMinimises()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                ShowOffScreen(form);
+                Assert.Equal(FormWindowState.Normal, form.WindowState);
+                form.minimiseButton.PerformClick();
+                Application.DoEvents();
+                Assert.Equal(FormWindowState.Minimized, form.WindowState);
+            }
+        });
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private static IntPtr MakeLParam(int x, int y) => (IntPtr)((y << 16) | (x & 0xFFFF));
+
+    [Fact]
+    public void BothWindows_TitleBarDragMovesWindow_DoubleClickDoesNothing()
+    {
+        const int WM_LBUTTONDOWN = 0x0201;
+        const int WM_MOUSEMOVE = 0x0200;
+        const int WM_LBUTTONUP = 0x0202;
+        const int WM_LBUTTONDBLCLK = 0x0203;
+        const int WM_NCLBUTTONDBLCLK = 0x00A3;
+        const int HTCAPTION = 0x0002;
+        const int MK_LBUTTON = 0x0001;
+
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                form.EnableManagedDragForTest(true);
+                ShowOffScreen(form);
+                Application.DoEvents();
+
+                Point start = form.Location;
+                _ = SendMessage(form.TitleBar.Handle, WM_LBUTTONDOWN, (IntPtr)MK_LBUTTON, MakeLParam(20, 10));
+                _ = SendMessage(form.TitleBar.Handle, WM_MOUSEMOVE, (IntPtr)MK_LBUTTON, MakeLParam(65, 35));
+                _ = SendMessage(form.TitleBar.Handle, WM_LBUTTONUP, IntPtr.Zero, MakeLParam(65, 35));
+                Assert.Equal(new Point(start.X + 45, start.Y + 25), form.Location);
+
+                Point beforeDblClick = form.Location;
+                _ = SendMessage(form.TitleBar.Handle, WM_LBUTTONDBLCLK, (IntPtr)MK_LBUTTON, MakeLParam(20, 10));
+                _ = SendMessage(form.Handle, WM_NCLBUTTONDBLCLK, (IntPtr)HTCAPTION, IntPtr.Zero);
+                Assert.Equal(beforeDblClick, form.Location);
+                Assert.Equal(FormWindowState.Normal, form.WindowState);
+            }
+        });
+    }
+
+    private static void AssertContentMarginsAtLeast20Px(ThemedForm form)
+    {
+        int titleBottom = form.TitleBar.Bounds.Bottom + form.TitleBar.Parent!.Top;
+        foreach (Control leaf in WalkVisibleLeaves(form.ContentHost))
+        {
+            Point origin = Point.Empty;
+            for (Control? cur = leaf; cur is not null && !ReferenceEquals(cur, form); cur = cur.Parent)
+                origin.Offset(cur.Location);
+
+            Rectangle r = new(origin, leaf.Size);
+            string who = DescribeControl(leaf);
+            Assert.True(r.Left >= 20, $"Control '{who}' left {r.Left} < 20");
+            Assert.True(r.Top >= titleBottom + 20, $"Control '{who}' top {r.Top} < {titleBottom + 20}");
+            Assert.True(form.ClientSize.Width - r.Right >= 20, $"Control '{who}' right margin {form.ClientSize.Width - r.Right} < 20");
+            Assert.True(form.ClientSize.Height - r.Bottom >= 20, $"Control '{who}' bottom margin {form.ClientSize.Height - r.Bottom} < 20");
+        }
+    }
+
+    private static IEnumerable<Control> WalkVisibleLeaves(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (!c.Visible) continue;
+            if (c.HasChildren)
+            {
+                foreach (Control child in WalkVisibleLeaves(c)) yield return child;
+            }
+            else
+            {
+                yield return c;
+            }
+        }
+    }
+
+    [Fact]
+    public void BothWindows_NoContentControlWithin20PxOfWindowEdgeAt100And150Percent()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var first100 = new FirstRunWindow(engine);
+            ShowOffScreen(first100);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(first100);
+
+            using var first150 = new FirstRunWindow(engine);
+            first150.SuspendLayout();
+            first150.Font = new Font(first150.Font.FontFamily, first150.Font.Size * 1.5f, first150.Font.Style);
+            first150.Scale(new SizeF(1.5f, 1.5f));
+            first150.ResumeLayout(true);
+            ShowOffScreen(first150);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(first150);
+
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            using var main100 = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(main100);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(main100);
+
+            using var main150 = new MainWindow(engine, new FakeStartupRegistry());
+            main150.SuspendLayout();
+            main150.Font = new Font(main150.Font.FontFamily, main150.Font.Size * 1.5f, main150.Font.Style);
+            main150.Scale(new SizeF(1.5f, 1.5f));
+            main150.ResumeLayout(true);
+            ShowOffScreen(main150);
+            Application.DoEvents();
+            AssertContentMarginsAtLeast20Px(main150);
+        });
+    }
+
+    [Fact]
+    public void BothWindows_DwmBorderAcceptedSkipsPaintedBorder_RefusedKeepsPaintedBorder()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            Func<ThemedForm>[] factories = [
+                () => new FirstRunWindow(engine),
+                () => new MainWindow(engine, new FakeStartupRegistry())
+            ];
+
+            foreach (Func<ThemedForm> create in factories)
+            {
+                using (ThemedForm accepted = create())
+                {
+                    var seen = new Dictionary<int, int>();
+                    accepted.SetDwmAttributeSetterForTest((IntPtr _, int attr, ref int val, int _) =>
+                    {
+                        seen[attr] = val;
+                        return 0;
+                    });
+                    ShowOffScreen(accepted);
+                    Application.DoEvents();
+
+                    Assert.Equal(2, seen[33]);
+                    Assert.Equal(WuberTheme.WindowBorderGoldColorRef, seen[34]);
+                    Assert.False(accepted.PaintsSquareBorder);
+
+                    using var bmp = new Bitmap(accepted.ClientSize.Width, accepted.ClientSize.Height);
+                    accepted.DrawToBitmap(bmp, new Rectangle(0, 0, accepted.ClientSize.Width, accepted.ClientSize.Height));
+                    Assert.NotEqual(WuberTheme.WindowBorderGold.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
+                }
+
+                using (ThemedForm refused = create())
+                {
+                    refused.SetDwmAttributeSetterForTest((IntPtr _, int _, ref int _, int _) => unchecked((int)0x80070057));
+                    ShowOffScreen(refused);
+                    Application.DoEvents();
+
+                    Assert.True(refused.PaintsSquareBorder);
+
+                    using var bmp = new Bitmap(refused.ClientSize.Width, refused.ClientSize.Height);
+                    refused.DrawToBitmap(bmp, new Rectangle(0, 0, refused.ClientSize.Width, refused.ClientSize.Height));
+                    Assert.Equal(WuberTheme.WindowBorderGold.ToArgb(), bmp.GetPixel(0, 0).ToArgb());
+                    Assert.Equal(WuberTheme.WindowBorderGold.ToArgb(), bmp.GetPixel(1, 1).ToArgb());
+                }
+            }
+        });
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct TEST_POINT { public int X; public int Y; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct TEST_MINMAXINFO
+    {
+        public TEST_POINT ptReserved;
+        public TEST_POINT ptMaxSize;
+        public TEST_POINT ptMaxPosition;
+        public TEST_POINT ptMinTrackSize;
+        public TEST_POINT ptMaxTrackSize;
+    }
+
+    [Fact]
+    public void BothWindows_MinMaxInfoAllowsGrowingPastSmallDesktopLimit()
+    {
+        const int WM_GETMINMAXINFO = 0x0024;
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+
+            foreach (ThemedForm form in new ThemedForm[] { firstRun, main })
+            {
+                ShowOffScreen(form);
+                Application.DoEvents();
+
+                var mmi = new TEST_MINMAXINFO
+                {
+                    ptMaxTrackSize = new TEST_POINT { X = 1044, Y = 788 }
+                };
+                int size = System.Runtime.InteropServices.Marshal.SizeOf<TEST_MINMAXINFO>();
+                IntPtr ptr = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+                try
+                {
+                    System.Runtime.InteropServices.Marshal.StructureToPtr(mmi, ptr, false);
+                    _ = SendMessage(form.Handle, WM_GETMINMAXINFO, IntPtr.Zero, ptr);
+                    TEST_MINMAXINFO updated = System.Runtime.InteropServices.Marshal.PtrToStructure<TEST_MINMAXINFO>(ptr);
+                    Assert.True(updated.ptMaxTrackSize.X >= 4096, $"ptMaxTrackSize.X {updated.ptMaxTrackSize.X} < 4096");
+                    Assert.True(updated.ptMaxTrackSize.Y >= 4096, $"ptMaxTrackSize.Y {updated.ptMaxTrackSize.Y} < 4096");
+                }
+                finally
+                {
+                    System.Runtime.InteropServices.Marshal.FreeHGlobal(ptr);
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void FirstRun_PreTickRules_DriverTicked_RiderClickerCrewUnticked()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [
+                new CharacterRecord("Mia Farwalker", "EU-PvE", true, true, false),
+                new CharacterRecord("Dan Oakhollow", "EU-PvE", true, false, false),
+                new CharacterRecord("Crew Driver", "EU-PvE", true, true, true),
+                new CharacterRecord("Crew Rider", "EU-PvE", true, false, true)
+            ], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+
+            Assert.True(form.GetCharacterCheckBox("Mia Farwalker")!.Checked);
+            Assert.False(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
+            Assert.False(form.GetCharacterCheckBox("Crew Driver")!.Checked);
+            Assert.False(form.GetCharacterCheckBox("Crew Rider")!.Checked);
+        });
+    }
+
+    [Fact]
+    public void BothWindows_ClickerNoteAlwaysVisible()
+    {
+        const string expected = "Only pick Clicker if you want to help other players' Warlocks summon. Your own crew doesn't need listing.";
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var firstRun = new FirstRunWindow(engine);
+            ShowOffScreen(firstRun);
+            Assert.True(firstRun.clickerNoteLabel.Visible);
+            Assert.Equal(expected, firstRun.clickerNoteLabel.Text);
+
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(main);
+            Assert.True(main.clickerNoteLabel.Visible);
+            Assert.Equal(expected, main.clickerNoteLabel.Text);
+        });
+    }
+
+    [Fact]
+    public void FirstRun_ClickerConfirm_TickingClicker_BothAnswers()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            int promptCount = 0;
+            bool acceptNext = false;
+            using var form = new FirstRunWindow(engine, showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                ShowOffScreen(dlg);
+                if (acceptNext) dlg.listAsClickerButton.PerformClick();
+                else dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+
+            CheckBox cb = form.GetCharacterCheckBox("Dan Oakhollow")!;
+            ComboBox role = form.GetCharacterRoleComboBox("Dan Oakhollow")!;
+            Assert.False(cb.Checked);
+
+            role.SelectedIndex = 2; // Clicker while unticked -> no prompt
+            Assert.Equal(0, promptCount);
+
+            acceptNext = false;
+            cb.Checked = true;
+            Assert.Equal(1, promptCount);
+            Assert.False(cb.Checked);
+
+            acceptNext = true;
+            cb.Checked = true;
+            Assert.Equal(2, promptCount);
+            Assert.True(cb.Checked);
+        });
+    }
+
+    [Fact]
+    public void FirstRun_ClickerConfirm_PickingClickerWhenTicked_BothAnswers()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            int promptCount = 0;
+            bool acceptNext = false;
+            string? seenMsg = null;
+            using var form = new FirstRunWindow(engine, showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                seenMsg = dlg.Controls.Find("confirmMessageLabel", true).FirstOrDefault()?.Text;
+                ShowOffScreen(dlg);
+                if (acceptNext) dlg.listAsClickerButton.PerformClick();
+                else dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+
+            CheckBox cb = form.GetCharacterCheckBox("Mia Farwalker")!;
+            ComboBox role = form.GetCharacterRoleComboBox("Mia Farwalker")!;
+            Assert.True(cb.Checked);
+            Assert.Equal(0, role.SelectedIndex); // Driver
+
+            acceptNext = false;
+            role.SelectedIndex = 2; // Clicker
+            Assert.Equal(1, promptCount);
+            Assert.Equal("List Mia Farwalker as a clicker? Other players' Warlocks will be able to ask them to help summon.", seenMsg);
+            Assert.Equal(0, role.SelectedIndex);
+
+            acceptNext = true;
+            role.SelectedIndex = 2;
+            Assert.Equal(2, promptCount);
+            Assert.Equal(2, role.SelectedIndex);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ClickerConfirm_TickingClicker_BothAnswers()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "H", Role = "c", Ticked = false });
+
+            int promptCount = 0;
+            bool acceptNext = false;
+            using var form = new MainWindow(engine, new FakeStartupRegistry(), showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                ShowOffScreen(dlg);
+                if (acceptNext) dlg.listAsClickerButton.PerformClick();
+                else dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+
+            CheckBox cb = form.GetCharacterCheckBox("Dan Oakhollow")!;
+            Assert.False(cb.Checked);
+
+            acceptNext = false;
+            cb.Checked = true;
+            Application.DoEvents();
+            Assert.Equal(1, promptCount);
+            Assert.False(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
+            Assert.Equal(0, engine.SyncCount);
+
+            acceptNext = true;
+            form.GetCharacterCheckBox("Dan Oakhollow")!.Checked = true;
+            Application.DoEvents();
+            Assert.Equal(2, promptCount);
+            Assert.True(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
+            Assert.Equal(1, engine.SyncCount);
+        });
+    }
+}

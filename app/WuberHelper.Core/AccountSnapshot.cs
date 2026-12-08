@@ -11,7 +11,7 @@ public static partial class NameValidator
         !string.IsNullOrEmpty(name) && name.Length <= 40 && NamePattern().IsMatch(name);
 }
 
-public sealed record CharacterRecord(string Name, string RealmType, bool ListMe, bool WasDriver);
+public sealed record CharacterRecord(string Name, string RealmType, bool ListMe, bool WasDriver, bool IsCrew = false);
 
 public sealed record DriverSighting(string Name, long At, string RealmType, bool Unlisted);
 

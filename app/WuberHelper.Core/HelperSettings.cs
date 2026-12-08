@@ -77,12 +77,15 @@ public sealed class HelperSettings
             using HttpResponseMessage res = await client.GetAsync(ServiceEndpoints.RemoteSettingsUrl, ct);
             if (!res.IsSuccessStatusCode) return ServiceEndpoints.BuiltIn;
             ServiceEndpoints? p = JsonSerializer.Deserialize<ServiceEndpoints>(await res.Content.ReadAsStringAsync(ct));
-            if (p is { V: 1 } && IsHttps(p.Service) && IsHttps(p.Lists)) return p;
+            if (p is { V: 1 } && IsAllowedWuberUrl(p.Service) && IsAllowedWuberUrl(p.Lists)) return p;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { }
         finally { if (owns) client.Dispose(); }
         return ServiceEndpoints.BuiltIn;
     }
 
-    private static bool IsHttps(string? url) => Uri.TryCreate(url, UriKind.Absolute, out Uri? u) && u.Scheme == Uri.UriSchemeHttps;
+    private static bool IsAllowedWuberUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out Uri? u) &&
+        u.Scheme == Uri.UriSchemeHttps &&
+        (u.Host.Equals("wuber.io", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".wuber.io", StringComparison.OrdinalIgnoreCase));
 }

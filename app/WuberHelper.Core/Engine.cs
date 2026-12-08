@@ -5,6 +5,8 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly Dictionary<(string Realm, string Faction), RealmList> _heldLists = new();
 
+    public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => _heldLists;
+
     public void SeedHeldList(RealmList list) => _heldLists[(list.Realm, list.Faction)] = list;
 
     public async Task<bool> SyncAsync(IEnumerable<AccountSnapshot> snapshots, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)

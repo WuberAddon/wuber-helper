@@ -1,0 +1,790 @@
+using System.Drawing.Drawing2D;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace WuberHelper;
+
+internal static class WuberTheme
+{
+    public static readonly Color Night = ColorTranslator.FromHtml("#0B0B16");
+    public static readonly Color HeaderBg = ColorTranslator.FromHtml("#0D0D19");
+    public static readonly Color PanelBg = ColorTranslator.FromHtml("#14141F");
+    public static readonly Color Panel2Bg = ColorTranslator.FromHtml("#191926");
+    public static readonly Color MeterBg = ColorTranslator.FromHtml("#0F0F19");
+    public static readonly Color InputBg = ColorTranslator.FromHtml("#0E0E18");
+    public static readonly Color Iron = ColorTranslator.FromHtml("#2A2A3A");
+    public static readonly Color IronHi = ColorTranslator.FromHtml("#3B3B4F");
+    public static readonly Color Brass = ColorTranslator.FromHtml("#5C4B22");
+    public static readonly Color WindowBorderGold = ColorTranslator.FromHtml("#D6AA50");
+    internal const int WindowBorderGoldColorRef = 0x0050AAD6;
+    public static readonly Color Gold = ColorTranslator.FromHtml("#F9C53E");
+    public static readonly Color GoldHover = ColorTranslator.FromHtml("#FFD257");
+    public static readonly Color GoldLip = ColorTranslator.FromHtml("#7A5A0A");
+    public static readonly Color GoldInk = ColorTranslator.FromHtml("#17120A");
+    public static readonly Color Text = ColorTranslator.FromHtml("#ECEBF3");
+    public static readonly Color Muted = ColorTranslator.FromHtml("#A7A4BA");
+    public static readonly Color Dim = ColorTranslator.FromHtml("#9E9BB2");
+
+    public static readonly Font UiFont = new("Segoe UI", 9.5f, FontStyle.Regular);
+    public static readonly Font UiBold = new("Segoe UI", 9.5f, FontStyle.Bold);
+    public static readonly Font HeadingFont = new("Segoe UI", 13.5f, FontStyle.Bold);
+    public static readonly Font EyebrowFont = new("Consolas", 8f, FontStyle.Bold);
+    public static readonly Font MonoFont = new("Consolas", 8.5f, FontStyle.Regular);
+
+    private static readonly Dictionary<string, Image> ImageCache = new(StringComparer.Ordinal);
+    private static Icon? _appIcon;
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("user32.dll")]
+    internal static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    public static void ApplyDarkChrome(Form form)
+    {
+        form.BackColor = Night;
+        form.ForeColor = Text;
+        form.Font = UiFont;
+        _appIcon ??= LoadIcon("WuberHelper.Resources.wuber.ico");
+        if (_appIcon is not null) form.Icon = _appIcon;
+        form.HandleCreated += (_, _) =>
+        {
+            try { int dark = 1; _ = DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int)); }
+            catch { }
+        };
+    }
+
+    public static Image? LoadImage(string resourceName)
+    {
+        if (ImageCache.TryGetValue(resourceName, out Image? cached)) return cached;
+        using Stream? s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+        if (s is null) return null;
+        Image img = Image.FromStream(s);
+        ImageCache[resourceName] = img;
+        return img;
+    }
+
+    private static Icon? LoadIcon(string resourceName)
+    {
+        using Stream? s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+        return s is not null ? new Icon(s) : null;
+    }
+
+    public static void StyleGoldButton(Button b, int height = 34)
+    {
+        b.FlatStyle = FlatStyle.Flat;
+        b.BackColor = Gold;
+        b.ForeColor = GoldInk;
+        b.Font = UiBold;
+        b.Cursor = Cursors.Hand;
+        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderColor = GoldLip;
+        b.FlatAppearance.MouseOverBackColor = GoldHover;
+        b.FontChanged += (_, _) => SizeButton(b, height);
+        b.TextChanged += (_, _) => SizeButton(b, height);
+        SizeButton(b, height);
+    }
+
+    public static void StyleGhostButton(Button b, int height = 34)
+    {
+        b.FlatStyle = FlatStyle.Flat;
+        b.BackColor = PanelBg;
+        b.ForeColor = Text;
+        b.Font = UiBold;
+        b.Cursor = Cursors.Hand;
+        b.FlatAppearance.BorderSize = 1;
+        b.FlatAppearance.BorderColor = IronHi;
+        b.FlatAppearance.MouseOverBackColor = Panel2Bg;
+        b.FontChanged += (_, _) => SizeButton(b, height);
+        b.TextChanged += (_, _) => SizeButton(b, height);
+        SizeButton(b, height);
+    }
+
+    public static void SizeButton(Button b, int height = 34)
+    {
+        b.AutoSize = false;
+        Size sz = TextRenderer.MeasureText(b.Text, b.Font);
+        b.Size = new Size(sz.Width + 28, Math.Max(height, sz.Height + 12));
+    }
+
+    public static TagLabel CreateTag(string text, Color bg, Color fg, Color border) => new(text, bg, fg, border);
+
+    public static Label Eyebrow(string text) => new()
+    {
+        Text = text.ToUpperInvariant(),
+        AutoSize = true,
+        Font = EyebrowFont,
+        ForeColor = Gold,
+        Margin = new Padding(0, 0, 0, 6)
+    };
+}
+
+internal sealed class DarkCheckBox : CheckBox
+{
+    private const int BoxSize = 15;
+    private const int Gap = 8;
+
+    public DarkCheckBox()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        AutoSize = true;
+        Cursor = Cursors.Hand;
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        Size textSz = string.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+        int w = BoxSize + (string.IsNullOrEmpty(Text) ? 0 : Gap + textSz.Width) + 4;
+        int h = Math.Max(BoxSize + 4, textSz.Height + 4);
+        return new Size(w, h);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color bg = Parent?.BackColor ?? WuberTheme.PanelBg;
+        g.Clear(bg);
+
+        int y = (Height - BoxSize) / 2;
+        var rect = new Rectangle(1, y, BoxSize - 1, BoxSize - 1);
+
+        Color fill = !Enabled ? ColorTranslator.FromHtml("#12121D") : (Checked ? WuberTheme.Gold : WuberTheme.InputBg);
+        Color border = !Enabled ? WuberTheme.Iron : (Checked ? WuberTheme.Gold : WuberTheme.IronHi);
+        using (var br = new SolidBrush(fill)) g.FillRectangle(br, rect);
+        using (var pen = new Pen(border, 1f)) g.DrawRectangle(pen, rect);
+
+        if (Checked)
+        {
+            using var ck = new Pen(Enabled ? WuberTheme.GoldInk : WuberTheme.Dim, 2f);
+            g.DrawLines(ck, [new Point(4, y + 7), new Point(7, y + 10), new Point(12, y + 4)]);
+        }
+
+        if (!string.IsNullOrEmpty(Text))
+        {
+            Rectangle tr = new(BoxSize + Gap, 0, Math.Max(1, Width - BoxSize - Gap), Height);
+            TextRenderer.DrawText(g, Text, Font, tr, Enabled ? WuberTheme.Text : WuberTheme.Dim,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        }
+    }
+}
+
+internal sealed class DarkComboBox : ComboBox
+{
+    private int _minWidth = 96;
+
+    public DarkComboBox()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        FlatStyle = FlatStyle.Flat;
+        BackColor = WuberTheme.InputBg;
+        ForeColor = WuberTheme.Text;
+        ItemHeight = 20;
+    }
+
+    public void SizeToItems(int minWidth = 96)
+    {
+        _minWidth = minWidth;
+        int maxW = 0;
+        foreach (object? item in Items)
+        {
+            int w = TextRenderer.MeasureText(item?.ToString() ?? string.Empty, Font).Width;
+            if (w > maxW) maxW = w;
+        }
+        int textH = TextRenderer.MeasureText("Ag", Font).Height;
+        ItemHeight = Math.Max(20, textH + 4);
+        Width = Math.Max(minWidth, maxW + 34);
+    }
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        SizeToItems(_minWidth);
+    }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        if (e.Index < 0) return;
+        bool selected = (e.State & DrawItemState.Selected) != 0;
+        Color bg = !Enabled ? WuberTheme.PanelBg : (selected ? WuberTheme.Panel2Bg : WuberTheme.InputBg);
+        Color fg = !Enabled ? WuberTheme.Dim : (selected ? WuberTheme.Gold : WuberTheme.Text);
+        using var br = new SolidBrush(bg);
+        e.Graphics.FillRectangle(br, e.Bounds);
+        TextRenderer.DrawText(e.Graphics, Items[e.Index]?.ToString() ?? string.Empty, Font, e.Bounds, fg,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg is not (0x000F or 0x0317 or 0x0318)) return; // WM_PAINT, WM_PRINT, WM_PRINTCLIENT
+        using Graphics g = m.WParam != IntPtr.Zero ? Graphics.FromHdc(m.WParam) : Graphics.FromHwnd(Handle);
+        Color bg = Enabled ? WuberTheme.InputBg : ColorTranslator.FromHtml("#12121D");
+        Color border = Enabled ? WuberTheme.IronHi : WuberTheme.Iron;
+        Rectangle arrowRect = new(Width - 19, 1, 18, Height - 2);
+        using (var br = new SolidBrush(bg)) g.FillRectangle(br, arrowRect);
+        using (var pen = new Pen(border, 1f)) g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        int ax = Width - 12, ay = Height / 2 - 2;
+        using var chev = new Pen(Enabled ? WuberTheme.Muted : WuberTheme.Dim, 1.5f);
+        g.DrawLines(chev, [new Point(ax, ay), new Point(ax + 3, ay + 3), new Point(ax + 6, ay)]);
+    }
+}
+
+internal sealed class TagLabel : Label
+{
+    private readonly Color _border;
+
+    public TagLabel(string text, Color bg, Color fg, Color border)
+    {
+        _border = border;
+        Text = text;
+        BackColor = bg;
+        ForeColor = fg;
+        Font = WuberTheme.EyebrowFont;
+        AutoSize = true;
+        UseMnemonic = false;
+        Padding = new Padding(6, 3, 6, 3);
+        Margin = new Padding(0, 2, 0, 2);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var pen = new Pen(_border, 1f);
+        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+    }
+}
+
+internal sealed class CardPanel : Panel
+{
+    private readonly Color _topAccent;
+
+    public CardPanel(Color bg, Color topAccent)
+    {
+        _topAccent = topAccent;
+        BackColor = bg;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(16, 14, 16, 14);
+        Dock = DockStyle.Fill;
+        DoubleBuffered = true;
+        Resize += (_, _) => Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var borderPen = new Pen(WuberTheme.Iron, 1f);
+        e.Graphics.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
+        using var topBrush = new SolidBrush(_topAccent);
+        e.Graphics.FillRectangle(topBrush, 1, 1, Math.Max(0, Width - 2), 2);
+    }
+}
+
+internal sealed class LampBadge : Control
+{
+    private bool _paused;
+
+    public LampBadge()
+    {
+        DoubleBuffered = true;
+        Size sz = TextRenderer.MeasureText("CONNECTED", WuberTheme.EyebrowFont);
+        Size = new Size(Math.Max(106, sz.Width + 30), Math.Max(24, sz.Height + 10));
+    }
+
+    internal void SetPaused(bool paused)
+    {
+        if (_paused == paused) return;
+        _paused = paused;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color bg = _paused ? ColorTranslator.FromHtml("#242230") : WuberTheme.Gold;
+        Color border = _paused ? WuberTheme.IronHi : ColorTranslator.FromHtml("#8A6A10");
+        Color fg = _paused ? WuberTheme.Muted : WuberTheme.GoldInk;
+
+        using var bgBrush = new SolidBrush(bg);
+        using var pen = new Pen(border, 1f);
+        e.Graphics.FillRectangle(bgBrush, 0, 0, Width - 1, Height - 1);
+        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+
+        if (_paused)
+        {
+            using var dotPen = new Pen(WuberTheme.Dim, 1.5f);
+            e.Graphics.DrawEllipse(dotPen, 9, 8, 7, 7);
+        }
+        else
+        {
+            using var dotBrush = new SolidBrush(fg);
+            e.Graphics.FillEllipse(dotBrush, 9, 8, 7, 7);
+        }
+
+        TextRenderer.DrawText(
+            e.Graphics,
+            _paused ? "PAUSED" : "CONNECTED",
+            WuberTheme.EyebrowFont,
+            new Rectangle(20, 0, Width - 22, Height),
+            fg,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+    }
+}
+
+internal sealed class PortalControl : Control
+{
+    private readonly bool _crestMode;
+    private readonly System.Windows.Forms.Timer _timer;
+    private readonly Image? _portalImg;
+    private readonly Image? _crestImg;
+    private float _phase;
+    private int _count;
+    private bool _paused;
+
+    public PortalControl(bool crestMode)
+    {
+        _crestMode = crestMode;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        Size = crestMode ? new Size(112, 112) : new Size(86, 86);
+        _portalImg = WuberTheme.LoadImage("WuberHelper.Resources.portal-256.png");
+        _crestImg = crestMode ? WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png") : null;
+        _timer = new System.Windows.Forms.Timer { Interval = 33 };
+        _timer.Tick += (_, _) => { _phase += 0.033f; Invalidate(); };
+        _timer.Start();
+    }
+
+    internal void SetState(int count, bool paused)
+    {
+        _count = count;
+        _paused = paused;
+        if (paused) _timer.Stop();
+        else if (!_timer.Enabled) _timer.Start();
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+        float cx = Width / 2f, cy = Height / 2f;
+        float pulse = _paused ? 0.55f : 0.78f + 0.22f * MathF.Sin(_phase * 1.4f);
+
+        using (var path = new GraphicsPath())
+        {
+            path.AddEllipse(2, 2, Width - 4, Height - 4);
+            using var pgb = new PathGradientBrush(path)
+            {
+                CenterColor = Color.FromArgb((int)(120 * pulse), 136, 63, 218),
+                SurroundColors = [Color.FromArgb(0, 93, 242, 138)]
+            };
+            g.FillEllipse(pgb, 2, 2, Width - 4, Height - 4);
+        }
+
+        if (_portalImg is not null)
+        {
+            float angle = -(_phase * 45f) % 360f;
+            GraphicsState st = g.Save();
+            g.TranslateTransform(cx, cy);
+            g.RotateTransform(angle);
+            float s = Width * 0.88f;
+            g.DrawImage(_portalImg, -s / 2f, -s / 2f, s, s);
+            g.Restore(st);
+        }
+
+        if (_crestMode)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                float a = -_phase * 0.9f + i * (MathF.PI * 2f / 8f);
+                float r = Width * 0.34f + 4f * MathF.Sin(_phase * 2f + i);
+                float mx = cx + MathF.Cos(a) * r, my = cy + MathF.Sin(a) * r;
+                Color mc = i % 3 == 0 ? Color.FromArgb(190, 164, 232, 92) : Color.FromArgb(200, 205, 125, 245);
+                using var mb = new SolidBrush(mc);
+                g.FillEllipse(mb, mx - 1.5f, my - 1.5f, 3f, 3f);
+            }
+            if (_crestImg is not null)
+            {
+                float bob = _paused ? 0f : MathF.Sin(_phase * 1.1f) * 2.5f;
+                float cs = Width * 0.44f;
+                using var clip = new GraphicsPath();
+                clip.AddEllipse(cx - cs / 2f, cy - cs / 2f + bob, cs, cs);
+                g.SetClip(clip);
+                g.DrawImage(_crestImg, cx - cs / 2f, cy - cs / 2f + bob, cs, cs);
+                g.ResetClip();
+            }
+        }
+        else
+        {
+            float core = Width * 0.60f;
+            RectangleF cr = new(cx - core / 2f, cy - core / 2f, core, core);
+            using var coreBrush = new SolidBrush(Color.FromArgb(240, 14, 12, 26));
+            using var goldPen = new Pen(Color.FromArgb(175, 249, 197, 62), 1.5f);
+            g.FillEllipse(coreBrush, cr);
+            g.DrawEllipse(goldPen, cr);
+
+            TextRenderer.DrawText(g, _count.ToString(), WuberTheme.HeadingFont,
+                new Rectangle((int)cr.X, (int)cr.Y + 4, (int)cr.Width, (int)(cr.Height * 0.56f)),
+                WuberTheme.Gold, TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom);
+            TextRenderer.DrawText(g, "NAMES", WuberTheme.EyebrowFont,
+                new Rectangle((int)cr.X, (int)(cr.Y + cr.Height * 0.54f), (int)cr.Width, (int)(cr.Height * 0.36f)),
+                WuberTheme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { _timer.Stop(); _timer.Dispose(); }
+        base.Dispose(disposing);
+    }
+}
+
+public class ThemedForm : Form
+{
+    internal delegate int DwmAttributeSetter(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    private const int CS_DROPSHADOW = 0x00020000;
+    private const int WS_MINIMIZEBOX = 0x00020000;
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
+    private const int WM_NCLBUTTONDBLCLK = 0x00A3;
+    private const int WM_GETMINMAXINFO = 0x0024;
+    private const int HTCAPTION = 0x0002;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_ROUND = 2;
+    private const int DWMWA_BORDER_COLOR = 34;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MINMAXINFO
+    {
+        public POINT ptReserved;
+        public POINT ptMaxSize;
+        public POINT ptMaxPosition;
+        public POINT ptMinTrackSize;
+        public POINT ptMaxTrackSize;
+    }
+
+    private readonly TableLayoutPanel _shell;
+    private readonly TableLayoutPanel _titleGrid;
+    private readonly PictureBox _titleCrest;
+    private readonly Label _titleLabel;
+    private DwmAttributeSetter _setDwmAttribute = WuberTheme.DwmSetWindowAttribute;
+    private bool _useManagedDragForTest;
+    private bool _managedDragging;
+    private Point _managedDragStart;
+
+    public bool PaintsSquareBorder { get; private set; } = true;
+
+    internal void EnableManagedDragForTest(bool enabled) => _useManagedDragForTest = enabled;
+    internal void SetDwmAttributeSetterForTest(DwmAttributeSetter setter) => _setDwmAttribute = setter;
+
+    public Panel TitleBar { get; }
+    public TableLayoutPanel ContentHost { get; }
+    public Button minimiseButton { get; }
+    public Button closeButton { get; }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ClassStyle |= CS_DROPSHADOW;
+            cp.Style |= WS_MINIMIZEBOX;
+            return cp;
+        }
+    }
+
+    protected ThemedForm()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = true;
+        MaximizeBox = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Padding = new Padding(2);
+        DoubleBuffered = true;
+        WuberTheme.ApplyDarkChrome(this);
+        Text = "Wuber Helper";
+
+        TitleBar = new Panel
+        {
+            Name = "titleBar",
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(0, 34),
+            Dock = DockStyle.Fill,
+            BackColor = WuberTheme.HeaderBg,
+            Margin = new Padding(0)
+        };
+        TitleBar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(WuberTheme.Iron, 1f);
+            e.Graphics.DrawLine(pen, 0, TitleBar.Height - 1, TitleBar.Width - 1, TitleBar.Height - 1);
+        };
+
+        _titleCrest = new PictureBox
+        {
+            Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(16, 16),
+            Margin = new Padding(12, 9, 8, 8)
+        };
+        _titleLabel = new Label
+        {
+            Text = "Wuber Helper",
+            AutoSize = true,
+            Font = WuberTheme.UiBold,
+            ForeColor = WuberTheme.Text,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 0, 8, 1)
+        };
+
+        minimiseButton = new Button
+        {
+            Name = "minimiseButton",
+            AccessibleName = "Minimise",
+            Text = "\u2013",
+            TabStop = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = WuberTheme.HeaderBg,
+            ForeColor = WuberTheme.Muted,
+            Size = new Size(36, 33),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0)
+        };
+        minimiseButton.FlatAppearance.BorderSize = 0;
+        minimiseButton.FlatAppearance.MouseOverBackColor = WuberTheme.Panel2Bg;
+        minimiseButton.FontChanged += (_, _) => SizeCaptionButton(minimiseButton);
+        minimiseButton.Click += (_, _) => WindowState = FormWindowState.Minimized;
+
+        closeButton = new Button
+        {
+            Name = "closeButton",
+            AccessibleName = "Close",
+            Text = "\u00D7",
+            TabStop = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = WuberTheme.HeaderBg,
+            ForeColor = WuberTheme.Muted,
+            Size = new Size(36, 33),
+            Cursor = Cursors.Hand,
+            DialogResult = DialogResult.None,
+            Margin = new Padding(0)
+        };
+        closeButton.FlatAppearance.BorderSize = 0;
+        closeButton.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#6E1E2A");
+        closeButton.FontChanged += (_, _) => SizeCaptionButton(closeButton);
+        closeButton.Click += (_, _) => Close();
+        CancelButton = closeButton;
+
+        _titleGrid = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Dock = DockStyle.Fill,
+            ColumnCount = 4,
+            RowCount = 1,
+            BackColor = WuberTheme.HeaderBg,
+            Margin = new Padding(0),
+            Padding = new Padding(0)
+        };
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _titleGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _titleGrid.Controls.Add(_titleCrest, 0, 0);
+        _titleGrid.Controls.Add(_titleLabel, 1, 0);
+        _titleGrid.Controls.Add(minimiseButton, 2, 0);
+        _titleGrid.Controls.Add(closeButton, 3, 0);
+        TitleBar.Controls.Add(_titleGrid);
+
+        WireDrag(TitleBar);
+        WireDrag(_titleGrid);
+        WireDrag(_titleCrest);
+        WireDrag(_titleLabel);
+
+        ContentHost = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 1,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(20),
+            Margin = new Padding(0),
+            BackColor = WuberTheme.Night
+        };
+        ContentHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        _shell = new TableLayoutPanel
+        {
+            Name = "windowShell",
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            Location = new Point(2, 2),
+            Margin = new Padding(0),
+            BackColor = WuberTheme.Night
+        };
+        _shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _shell.Controls.Add(TitleBar, 0, 0);
+        _shell.Controls.Add(ContentHost, 0, 1);
+        _shell.SizeChanged += (_, _) => EnsureClientFitsShell();
+        Controls.Add(_shell);
+    }
+
+    private static void SizeCaptionButton(Button b)
+    {
+        Size sz = TextRenderer.MeasureText(b.Text, b.Font);
+        b.Size = new Size(Math.Max(36, sz.Width + 20), Math.Max(33, sz.Height + 12));
+    }
+
+    private void EnsureClientFitsShell()
+    {
+        int needW = _shell.Width + Padding.Horizontal;
+        int needH = _shell.Height + Padding.Vertical;
+        if (ClientSize.Width < needW || ClientSize.Height < needH)
+            ClientSize = new Size(Math.Max(ClientSize.Width, needW), Math.Max(ClientSize.Height, needH));
+    }
+
+    protected void SetContent(Control content)
+    {
+        content.Dock = DockStyle.Fill;
+        content.Margin = new Padding(0);
+        ContentHost.Controls.Add(content, 0, 0);
+    }
+
+    private void WireDrag(Control c)
+    {
+        c.MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left || e.Clicks != 1) return;
+            if (_useManagedDragForTest)
+            {
+                _managedDragging = true;
+                _managedDragStart = e.Location;
+                return;
+            }
+            WuberTheme.ReleaseCapture();
+            WuberTheme.SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+        };
+        c.MouseMove += (_, e) =>
+        {
+            if (!_managedDragging) return;
+            Location = new Point(Location.X + (e.X - _managedDragStart.X), Location.Y + (e.Y - _managedDragStart.Y));
+        };
+        c.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left) _managedDragging = false;
+        };
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        int roundHr = -1;
+        int borderHr = -1;
+        try { int round = DWMWCP_ROUND; roundHr = _setDwmAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int)); }
+        catch { }
+        try { int border = WuberTheme.WindowBorderGoldColorRef; borderHr = _setDwmAttribute(Handle, DWMWA_BORDER_COLOR, ref border, sizeof(int)); }
+        catch { }
+
+        bool dwmHandlesBorder = roundHr == 0 && borderHr == 0;
+        PaintsSquareBorder = !dwmHandlesBorder;
+        Padding = dwmHandlesBorder ? new Padding(0) : new Padding(2);
+        _shell.Location = dwmHandlesBorder ? new Point(0, 0) : new Point(2, 2);
+        EnsureClientFitsShell();
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (!PaintsSquareBorder) return;
+        using var pen = new Pen(WuberTheme.WindowBorderGold, 1f);
+        e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
+        if (ClientSize.Width > 3 && ClientSize.Height > 3)
+            e.Graphics.DrawRectangle(pen, 1, 1, ClientSize.Width - 3, ClientSize.Height - 3);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        EnsureClientFitsShell();
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_NCLBUTTONDBLCLK) return;
+        if (m.Msg == WM_GETMINMAXINFO && m.LParam != IntPtr.Zero)
+        {
+            base.WndProc(ref m);
+            MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(m.LParam);
+            if (mmi.ptMaxTrackSize.X < 4096) mmi.ptMaxTrackSize.X = 4096;
+            if (mmi.ptMaxTrackSize.Y < 4096) mmi.ptMaxTrackSize.Y = 4096;
+            Marshal.StructureToPtr(mmi, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+}
+
+public sealed class ClickerConfirmDialog : ThemedForm
+{
+    public bool Confirmed { get; private set; }
+    public Button listAsClickerButton { get; } = new() { Name = "listAsClickerButton", Text = "List as clicker", Margin = new Padding(0, 0, 8, 0) };
+    public Button cancelButton { get; } = new() { Name = "cancelButton", Text = "Cancel", Margin = new Padding(0) };
+
+    public ClickerConfirmDialog(string characterName)
+    {
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
+        WuberTheme.StyleGoldButton(listAsClickerButton, 34);
+        WuberTheme.StyleGhostButton(cancelButton, 34);
+
+        listAsClickerButton.Click += (_, _) => { Confirmed = true; DialogResult = DialogResult.OK; Close(); };
+        cancelButton.Click += (_, _) => { Confirmed = false; DialogResult = DialogResult.Cancel; Close(); };
+        AcceptButton = listAsClickerButton;
+        CancelButton = cancelButton;
+
+        var msg = new Label
+        {
+            Name = "confirmMessageLabel",
+            Text = $"List {characterName} as a clicker? Other players' Warlocks will be able to ask them to help summon.",
+            AutoSize = true,
+            MaximumSize = new Size(440, 0),
+            ForeColor = WuberTheme.Text,
+            Margin = new Padding(0, 0, 0, 16)
+        };
+
+        var buttons = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            WrapContents = false,
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0)
+        };
+        buttons.Controls.AddRange([listAsClickerButton, cancelButton]);
+
+        var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.Controls.Add(msg, 0, 0);
+        root.Controls.Add(buttons, 0, 1);
+        SetContent(root);
+    }
+}

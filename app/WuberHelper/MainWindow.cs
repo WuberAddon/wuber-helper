@@ -1,0 +1,247 @@
+using System.Text.Json;
+using WuberHelper.Core;
+
+namespace WuberHelper;
+
+public sealed class MainWindow : ThemedForm
+{
+    private readonly IHelperEngine _engine;
+    private readonly IStartupRegistry _startup;
+    private readonly Func<string, bool> _confirm;
+    private readonly Action<string> _openUrl;
+    private readonly Func<ClickerConfirmDialog, bool> _showClickerConfirm;
+    private readonly LampBadge _lamp = new();
+    private readonly PortalControl _portal = new(crestMode: false);
+    private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 12) };
+    private readonly TableLayoutPanel _charsTable = new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0) };
+    private readonly Dictionary<string, DarkCheckBox> _charBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _charStatuses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Label _listSummaryLabel = new() { AutoSize = true, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 4) };
+    private readonly Label _sentLabel = new() { AutoSize = true, Font = WuberTheme.UiFont, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 8) };
+
+    internal bool AllowClose;
+    public Button pauseButton { get; } = new() { Name = "pauseButton", Text = "Pause", Margin = new Padding(0, 0, 8, 0) };
+    public Button forgetButton { get; } = new() { Name = "forgetButton", Text = "Take all my names off", Margin = new Padding(0, 0, 8, 0) };
+    public Button websiteButton { get; } = new() { Name = "websiteButton", Text = "Open the website", Margin = new Padding(0) };
+    public Button seeSentButton { get; } = new() { Name = "seeSentButton", Text = "See exactly what was sent", Margin = new Padding(0) };
+    public CheckBox startWithWindowsCheckBox { get; } = new DarkCheckBox { Name = "startWithWindowsCheckBox", Text = "Start with Windows", Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 16, 0) };
+
+    public Label clickerNoteLabel { get; } = new()
+    {
+        Name = "clickerNoteLabel",
+        Text = "Only pick Clicker if you want to help other players' Warlocks summon. Your own crew doesn't need listing.",
+        AutoSize = true,
+        ForeColor = WuberTheme.Dim,
+        Margin = new Padding(0, 8, 0, 0)
+    };
+
+    public MainWindow(IHelperEngine engine, IStartupRegistry startupRegistry, Func<string, bool>? confirmAction = null, Action<string>? openUrl = null, Func<ClickerConfirmDialog, bool>? showClickerConfirm = null)
+    {
+        _engine = engine;
+        _startup = startupRegistry;
+        _confirm = confirmAction ?? (msg => MessageBox.Show(this, msg, "Wuber Helper", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes);
+        _openUrl = openUrl ?? (_ => { });
+        _showClickerConfirm = showClickerConfirm ?? (dlg => dlg.ShowDialog(this) == DialogResult.OK && dlg.Confirmed);
+
+        WuberTheme.StyleGhostButton(pauseButton, 34);
+        WuberTheme.StyleGhostButton(forgetButton, 34);
+        WuberTheme.StyleGhostButton(seeSentButton, 34);
+        WuberTheme.StyleGoldButton(websiteButton, 34);
+
+        startWithWindowsCheckBox.Checked = _startup.IsEnabled();
+        startWithWindowsCheckBox.CheckedChanged += (_, _) =>
+        {
+            _startup.SetEnabled(startWithWindowsCheckBox.Checked);
+            _engine.Settings.StartWithWindows = startWithWindowsCheckBox.Checked;
+            _engine.SaveSettings();
+        };
+        pauseButton.Click += (_, _) => { _engine.SetPaused(!_engine.Settings.Paused); RefreshView(); };
+        forgetButton.Click += async (_, _) =>
+        {
+            if (!_confirm("Take all your names off the Wuber list?")) return;
+            await _engine.ForgetAsync();
+            RefreshView();
+        };
+        websiteButton.Click += (_, _) => _openUrl("https://wuber.io/");
+        seeSentButton.Click += (_, _) => ShowSendLog();
+
+        var crest = new PictureBox { Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(28, 28), Margin = new Padding(0, 0, 10, 0) };
+        var titleLbl = new Label { Text = "Wuber Helper 1.0.0", AutoSize = true, Font = WuberTheme.HeadingFont, ForeColor = WuberTheme.Text, Anchor = AnchorStyles.Left };
+        var brandRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        brandRow.Controls.AddRange([crest, titleLbl]);
+
+        var header = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 0, 0, 8) };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        header.Controls.Add(brandRow, 0, 0);
+        header.Controls.Add(_lamp, 1, 0);
+
+        var charsInner = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
+        charsInner.Controls.Add(WuberTheme.Eyebrow("YOUR CHARACTERS"), 0, 0);
+        charsInner.Controls.Add(_charsTable, 0, 1);
+        charsInner.Controls.Add(clickerNoteLabel, 0, 2);
+        var charsCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
+        charsCard.Controls.Add(charsInner);
+
+        var meterLeft = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 18, 0) };
+        meterLeft.Controls.AddRange([
+            WuberTheme.Eyebrow("THE LIST ON THIS PC"),
+            _listSummaryLabel,
+            new Label { Text = "Restart the game once so it finds the Wuber list. After that, /reload is enough.", AutoSize = true, ForeColor = WuberTheme.Dim }
+        ]);
+        var meterGrid = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+        meterGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        meterGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        meterGrid.Controls.Add(meterLeft, 0, 0);
+        meterGrid.Controls.Add(_portal, 1, 0);
+
+        var meterCard = new CardPanel(WuberTheme.MeterBg, WuberTheme.Gold) { Margin = new Padding(0, 0, 0, 12) };
+        meterCard.Controls.Add(meterGrid);
+
+        var sentInner = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+        sentInner.Controls.AddRange([_sentLabel, seeSentButton]);
+        var sentCard = new CardPanel(WuberTheme.Panel2Bg, WuberTheme.Iron) { Margin = new Padding(0, 0, 0, 12) };
+        sentCard.Controls.Add(sentInner);
+
+        var btnGroup = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        btnGroup.Controls.AddRange([pauseButton, forgetButton, websiteButton]);
+        var bottomBar = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+        bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bottomBar.Controls.Add(startWithWindowsCheckBox, 0, 0);
+        bottomBar.Controls.Add(btnGroup, 1, 0);
+
+        var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.Controls.Add(header, 0, 0);
+        root.Controls.Add(_gameLabel, 0, 1);
+        root.Controls.Add(charsCard, 0, 2);
+        root.Controls.Add(meterCard, 0, 3);
+        root.Controls.Add(sentCard, 0, 4);
+        root.Controls.Add(bottomBar, 0, 5);
+        SetContent(root);
+        FormClosing += (_, e) => { if (!AllowClose) { e.Cancel = true; Hide(); } };
+        RefreshView();
+    }
+
+    public string GetListSummaryText() => _listSummaryLabel.Text;
+    public string GetSentText() => _sentLabel.Text;
+    public CheckBox? GetCharacterCheckBox(string name) => _charBoxes.GetValueOrDefault(name);
+    public string? GetCharacterStatusText(string name) => _charStatuses.GetValueOrDefault(name);
+
+    public void RefreshView()
+    {
+        bool paused = _engine.Settings.Paused;
+        _lamp.SetPaused(paused);
+        pauseButton.Text = paused ? "Resume" : "Pause";
+
+        GameInstallInfo g = _engine.GameInfo;
+        _gameLabel.Text = g.Found ? $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ") : "Game folder not found.";
+
+        var listMeMap = _engine.ReadSnapshots().SelectMany(s => s.Characters).ToDictionary(c => (c.Name.ToLowerInvariant(), c.RealmType), c => c.ListMe);
+        _charsTable.Controls.Clear();
+        _charsTable.ColumnStyles.Clear();
+        _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 4; i++) _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _charBoxes.Clear();
+        _charStatuses.Clear();
+
+        int row = 0;
+        foreach (CharacterChoice c in _engine.Settings.Characters)
+        {
+            bool listMe = !listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) || lm;
+            string fac = c.Faction == "A" ? "Alliance" : "Horde";
+            string role = c.Role switch { "d" => "Driver", "c" => "Clicker", _ => "Rider" };
+            string status = !listMe ? "\"List me\" is off in Wuber" : (c.WasListed ? "On the list" : "Not on the list");
+
+            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Margin = new Padding(0, 3, 14, 3) };
+            bool reverting = false;
+            cb.CheckedChanged += async (_, _) =>
+            {
+                if (reverting) return;
+                if (cb.Checked && c.Role == "c")
+                {
+                    using var dlg = new ClickerConfirmDialog(c.Name);
+                    if (!_showClickerConfirm(dlg))
+                    {
+                        reverting = true;
+                        cb.Checked = false;
+                        reverting = false;
+                        return;
+                    }
+                }
+                c.Ticked = cb.Checked;
+                _engine.SaveSettings();
+                if (!_engine.Settings.Paused) await _engine.SyncAsync();
+                RefreshView();
+            };
+
+            TagLabel realmTag = WuberTheme.CreateTag(c.Realm, WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
+            realmTag.Margin = new Padding(0, 3, 12, 3);
+            var facLbl = new Label { Text = fac, AutoSize = true, ForeColor = listMe ? WuberTheme.Muted : WuberTheme.Dim, Margin = new Padding(0, 6, 12, 3) };
+            var roleLbl = new Label { Text = role, AutoSize = true, ForeColor = listMe ? WuberTheme.Muted : WuberTheme.Dim, Margin = new Padding(0, 6, 12, 3) };
+
+            TagLabel statusTag = !listMe
+                ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#13131F"), WuberTheme.Dim, WuberTheme.Iron)
+                : (c.WasListed
+                    ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#2D2610"), WuberTheme.Gold, ColorTranslator.FromHtml("#4D4020"))
+                    : WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#1B1B2A"), WuberTheme.Muted, WuberTheme.Iron));
+            statusTag.Margin = new Padding(0, 3, 0, 3);
+
+            _charsTable.Controls.Add(cb, 0, row);
+            _charsTable.Controls.Add(realmTag, 1, row);
+            _charsTable.Controls.Add(facLbl, 2, row);
+            _charsTable.Controls.Add(roleLbl, 3, row);
+            _charsTable.Controls.Add(statusTag, 4, row);
+            _charBoxes[c.Name] = cb;
+            _charStatuses[c.Name] = status;
+            row++;
+        }
+
+        int totalNames = 0;
+        List<string> listLines = _engine.HeldLists.Values.Select(l =>
+        {
+            totalNames += l.Names.Count;
+            int d = l.Names.Count(n => n.Role == "d"), r = l.Names.Count(n => n.Role == "r"), cl = l.Names.Count(n => n.Role == "c");
+            return $"{l.Realm} {(l.Faction == "A" ? "Alliance" : "Horde")}: {d} {(d == 1 ? "driver" : "drivers")}, {r} {(r == 1 ? "rider" : "riders")}, {cl} {(cl == 1 ? "clicker" : "clickers")}";
+        }).ToList();
+        string fetched = _engine.LastFetchedAt is DateTimeOffset ft ? $"Fetched {ft.LocalDateTime:HH:mm}. " : string.Empty;
+        listLines.Add($"{fetched}The game loads it at your next login or /reload.");
+        _listSummaryLabel.Text = string.Join(Environment.NewLine, listLines);
+        _portal.SetState(totalNames, paused);
+
+        _sentLabel.Text = FormatLastSent(_engine.ReadSendLog().LastOrDefault());
+    }
+
+    private static string FormatLastSent(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return "Nothing sent yet.";
+        string[] parts = line.Split('\t', 3);
+        if (parts.Length < 3 || !DateTimeOffset.TryParse(parts[0], out DateTimeOffset dt)) return "Nothing sent yet.";
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(parts[2]);
+            int chars = doc.RootElement.TryGetProperty("chars", out var ce) && ce.ValueKind == JsonValueKind.Array ? ce.GetArrayLength() : 0;
+            int seen = doc.RootElement.TryGetProperty("seen", out var se) && se.ValueKind == JsonValueKind.Array ? se.GetArrayLength() : 0;
+            string seenLabel = seen == 1 ? "driver you heard who is on the list" : "drivers you heard who are on the list";
+            return $"Last sent at {dt.LocalDateTime:HH:mm}: {chars} of your names, {seen} {seenLabel}";
+        }
+        catch (JsonException) { return $"Last sent at {dt.LocalDateTime:HH:mm}"; }
+    }
+
+    private void ShowSendLog()
+    {
+        IReadOnlyList<string> lines = _engine.ReadSendLog();
+        using var dlg = new Form { Text = "See exactly what was sent", Width = 640, Height = 360, StartPosition = FormStartPosition.CenterParent };
+        WuberTheme.ApplyDarkChrome(dlg);
+        var box = new TextBox
+        {
+            Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+            BackColor = WuberTheme.InputBg, ForeColor = WuberTheme.Text, BorderStyle = BorderStyle.FixedSingle,
+            Font = WuberTheme.MonoFont,
+            Text = lines.Count == 0 ? "Nothing sent yet." : string.Join(Environment.NewLine, lines)
+        };
+        dlg.Controls.Add(box);
+        dlg.ShowDialog(this);
+    }
+}

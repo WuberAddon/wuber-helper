@@ -213,4 +213,45 @@ public sealed class SavedFileReaderTests
             if (File.Exists(tempFile)) File.Delete(tempFile);
         }
     }
+
+    [Fact]
+    public void CrewCharacters_MarkedIsCrew_SoloDriverNotCrew()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "wh-crew-" + Guid.NewGuid().ToString("N") + ".lua");
+        try
+        {
+            File.WriteAllText(tempFile, """
+                WuberDB = {
+                  ["ruleset"] = "EU-PvE",
+                  ["chars"] = {
+                    ["Mia Farwalker"] = {
+                      ["drive"] = true,
+                      ["crew"] = {
+                        [1] = { ["name"] = "Crew Clicker", ["role"] = "helper" },
+                      },
+                    },
+                    ["Crew Clicker"] = {
+                      ["drive"] = false,
+                    },
+                    ["Alt Helper"] = {
+                      ["drive"] = true,
+                      ["captain"] = "Mia Farwalker",
+                    },
+                  },
+                }
+                """);
+
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            Assert.True(result.Success, result.Error);
+            IReadOnlyList<CharacterRecord> chars = result.Snapshot!.Characters;
+
+            Assert.False(chars.Single(c => c.Name == "Mia Farwalker").IsCrew);
+            Assert.True(chars.Single(c => c.Name == "Crew Clicker").IsCrew);
+            Assert.True(chars.Single(c => c.Name == "Alt Helper").IsCrew);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
 }
