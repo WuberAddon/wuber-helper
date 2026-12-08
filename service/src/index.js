@@ -3,6 +3,7 @@ import { createHandler } from "./routes.js";
 import { createD1Store } from "./store-d1.js";
 
 const takeoffCounters = new Map();
+const sendCounters = new Map();
 
 export default {
   async fetch(request, env) {
@@ -12,7 +13,7 @@ export default {
       return listHandler(request);
     }
     const store = createD1Store(env.DB);
-    const handler = createHandler({ store, env, takeoffCounters });
+    const handler = createHandler({ store, env, takeoffCounters, sendCounters });
     return handler(request);
   },
   async scheduled(_controller, env) {

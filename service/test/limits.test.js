@@ -35,7 +35,7 @@ test("enforces 50 chars per install, 200 seen per send, 60 sends per day, and 16
 
   // 17 KB body -> 413
   const huge = { v: 1, install: INSTALL_A, pad: "x".repeat(17 * 1024) };
-  const res413 = await handler(post("/v1/send", huge));
+  const res413 = await handler(post("/v1/send", huge, { "cf-connecting-ip": "198.51.100.3" }));
   assert.equal(res413.status, 413);
 
   // 201st sighting in a send dropped
@@ -44,7 +44,7 @@ test("enforces 50 chars per install, 200 seen per send, 60 sends per day, and 16
       v: 1,
       install: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       chars: [{ name: "Driver One", realm: "EU-PvE", faction: "H", role: "d" }],
-    }),
+    }, { "cf-connecting-ip": "198.51.100.2" }),
   );
   const seen201 = [];
   for (let i = 1; i <= 201; i++) {

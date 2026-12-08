@@ -2,8 +2,13 @@ import {
   ALLOWED_TAKEOFF_ORIGIN,
   MAX_BODY_BYTES,
   MAX_CHARS_PER_INSTALL,
+  MAX_COUNTER_ENTRIES,
+  MAX_DAILY_NEW_NAMES,
+  MAX_DAILY_WRITES,
+  MAX_NEW_NAMES_PER_ADDR_DAY,
   MAX_SEEN_PER_DAY,
   MAX_SEEN_PER_SEND,
+  MAX_SENDS_PER_ADDR_HOUR,
   MAX_SENDS_PER_DAY,
   MAX_TAKEOFF_PER_HOUR,
   checkCharEntry,
@@ -73,16 +78,83 @@ async function readJsonBody(request) {
   }
 }
 
-function checkHourlyLimit(counters, key, nowSec) {
-  const hour = Math.floor(nowSec / 3600);
+/** Normalize IPv4 or IPv6 address (grouping IPv6 to /64 prefix); fallback to "unknown". */
+export function normalizeAddressKey(rawIp) {
+  if (typeof rawIp !== "string") return "unknown";
+  const s = rawIp.trim().split("%")[0];
+  if (!s) return "unknown";
+  if (!s.includes(":")) return s;
+
+  const halves = s.toLowerCase().split("::");
+  if (halves.length > 2) return "unknown";
+  const left = halves[0] ? halves[0].split(":") : [];
+  let right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+
+  if (right.length > 0 && right[right.length - 1].includes(".")) {
+    const v4 = right[right.length - 1];
+    const parts = v4.split(".");
+    if (parts.length !== 4) return "unknown";
+    const nums = parts.map((p) => Number(p));
+    if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return "unknown";
+    const h1 = ((nums[0] << 8) | nums[1]).toString(16);
+    const h2 = ((nums[2] << 8) | nums[3]).toString(16);
+    right = [...right.slice(0, -1), h1, h2];
+  } else if (halves.length === 1 && left.length > 0 && left[left.length - 1].includes(".")) {
+    const v4 = left[left.length - 1];
+    const parts = v4.split(".");
+    if (parts.length !== 4) return "unknown";
+    const nums = parts.map((p) => Number(p));
+    if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return "unknown";
+    const h1 = ((nums[0] << 8) | nums[1]).toString(16);
+    const h2 = ((nums[2] << 8) | nums[3]).toString(16);
+    left.splice(left.length - 1, 1, h1, h2);
+  }
+
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return "unknown";
+  if (halves.length === 2 && missing < 1) return "unknown";
+  const full = [...left, ...Array(Math.max(0, missing)).fill("0"), ...right].map((h) => h.padStart(4, "0"));
+  if (full.length !== 8) return "unknown";
+
+  if (
+    full[0] === "0000" &&
+    full[1] === "0000" &&
+    full[2] === "0000" &&
+    full[3] === "0000" &&
+    full[4] === "0000" &&
+    full[5] === "ffff"
+  ) {
+    const hi = parseInt(full[6], 16);
+    const lo = parseInt(full[7], 16);
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  }
+
+  return `${full[0]}:${full[1]}:${full[2]}:${full[3]}::/64`;
+}
+
+function checkWindowLimit(counters, key, hour, max, maxEntries = MAX_COUNTER_ENTRIES) {
+  if (counters.size >= maxEntries) {
+    for (const [k, v] of counters) {
+      if (v.hour !== hour) counters.delete(k);
+    }
+  }
   const rec = counters.get(key);
-  if (!rec || rec.hour !== hour) {
-    if (counters.size > 5000) counters.clear();
-    counters.set(key, { hour, count: 1 });
+  if (rec) {
+    if (rec.hour !== hour) {
+      counters.delete(key);
+      counters.set(key, { hour, count: 1 });
+      return true;
+    }
+    if (rec.count >= max) return false;
+    rec.count += 1;
     return true;
   }
-  if (rec.count >= MAX_TAKEOFF_PER_HOUR) return false;
-  rec.count += 1;
+  while (counters.size >= maxEntries) {
+    const oldestKey = counters.keys().next().value;
+    if (oldestKey === undefined) break;
+    counters.delete(oldestKey);
+  }
+  counters.set(key, { hour, count: 1 });
   return true;
 }
 
@@ -92,6 +164,11 @@ export function createHandler({
   env = {},
   now = () => Math.floor(Date.now() / 1000),
   takeoffCounters = new Map(),
+  sendCounters = new Map(),
+  maxDailyWrites = MAX_DAILY_WRITES,
+  maxDailyNewNames = MAX_DAILY_NEW_NAMES,
+  maxNewNamesPerAddrDay = MAX_NEW_NAMES_PER_ADDR_DAY,
+  maxCounterEntries = MAX_COUNTER_ENTRIES,
 }) {
   const salt = typeof env.INSTALL_SALT === "string" && env.INSTALL_SALT.length >= 16 ? env.INSTALL_SALT : null;
 
@@ -116,14 +193,22 @@ export function createHandler({
       if (request.headers.get("origin") !== ALLOWED_TAKEOFF_ORIGIN) {
         return jsonResponse(403, { ok: false, why: "bad_origin" });
       }
+      const ct = (request.headers.get("content-type") || "").toLowerCase();
+      if (!ct.startsWith("application/json")) {
+        return jsonResponse(403, { ok: false, why: "bad_content_type" });
+      }
+      const secFetchSite = request.headers.get("sec-fetch-site");
+      if (secFetchSite !== null && secFetchSite !== "same-site") {
+        return jsonResponse(403, { ok: false, why: "bad_fetch_site" });
+      }
       const cors = takeoffCorsHeaders();
       if (!salt) return jsonResponse(503, { ok: false, why: "not_configured" }, cors);
-      const addrHash = await sha256Hex(salt, request.headers.get("cf-connecting-ip") || "unknown");
+      const addrHash = await sha256Hex(salt, normalizeAddressKey(request.headers.get("cf-connecting-ip")));
       if (env.TAKEOFF_LIMITER?.limit) {
         const res = await env.TAKEOFF_LIMITER.limit({ key: addrHash });
         if (!res.success) return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
       }
-      if (!checkHourlyLimit(takeoffCounters, addrHash, nowSec)) {
+      if (!checkWindowLimit(takeoffCounters, addrHash, Math.floor(nowSec / 3600), MAX_TAKEOFF_PER_HOUR, maxCounterEntries)) {
         return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
       }
       const parsed = await readJsonBody(request);
@@ -171,6 +256,14 @@ export function createHandler({
 
     if (path === "/v1/send") {
       if (!salt) return jsonResponse(503, { ok: false, why: "not_configured" });
+      const addrHash = await sha256Hex(salt, normalizeAddressKey(request.headers.get("cf-connecting-ip")));
+      if (env.SEND_LIMITER?.limit) {
+        const res = await env.SEND_LIMITER.limit({ key: addrHash });
+        if (!res.success) return jsonResponse(429, { ok: false, why: "rate_limit" });
+      }
+      if (!checkWindowLimit(sendCounters, addrHash, Math.floor(nowSec / 3600), MAX_SENDS_PER_ADDR_HOUR, maxCounterEntries)) {
+        return jsonResponse(429, { ok: false, why: "rate_limit" });
+      }
       const parsed = await readJsonBody(request);
       if (parsed.error) return jsonResponse(parsed.error, { ok: false, why: parsed.why });
       const d = parsed.data;
@@ -184,59 +277,43 @@ export function createHandler({
 
       const installHash = await sha256Hex(salt, install);
       const today = utcDay(nowSec);
-      const counts = await store.countToday(installHash, today);
-      if (counts.sends >= MAX_SENDS_PER_DAY) {
-        return jsonResponse(429, { ok: false, why: "rate_limit" });
-      }
-
+      const offEntries = [];
       for (const raw of off) {
         const o = checkOffEntry(raw);
-        if (o) {
-          await store.removeName({ realm: o.realm, faction: o.faction, key: o.key, addedBy: installHash });
-        }
+        if (o) offEntries.push(o);
       }
-
-      let ownedCount = await store.countInstallNames(installHash);
-      const takenOff = [];
+      const charEntries = [];
       for (const raw of chars) {
         const c = checkCharEntry(raw);
-        if (!c) continue;
-        const rem = await store.isRemoved(c.realm, c.key);
-        if (rem) {
-          if (rem.why === "strike") continue;
-          if (!c.relist || rem.by_install !== installHash) {
-            if (takenOff.length < MAX_CHARS_PER_INSTALL) {
-              takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
-            }
-            continue;
-          }
-          if (ownedCount >= MAX_CHARS_PER_INSTALL) continue;
-          await store.clearRemoved({ realm: c.realm, key: c.key });
-        }
-        const res = await store.upsertName({
-          realm: c.realm,
-          faction: c.faction,
-          key: c.key,
-          name: c.name,
-          role: c.role,
-          confirmedDay: today,
-          addedBy: installHash,
-          canAdd: ownedCount < MAX_CHARS_PER_INSTALL,
-        });
-        if (res?.gained) ownedCount += 1;
+        if (c) charEntries.push(c);
+      }
+      const seenEntries = [];
+      for (let i = 0; i < seen.length && seenEntries.length < MAX_SEEN_PER_SEND; i++) {
+        const s = checkSeenEntry(seen[i], nowSec);
+        if (s) seenEntries.push(s);
       }
 
-      const seenLimit = Math.min(seen.length, MAX_SEEN_PER_SEND, Math.max(0, MAX_SEEN_PER_DAY - counts.seen));
-      let seenUsed = 0;
-      for (let i = 0; i < seen.length && seenUsed < seenLimit; i++) {
-        const s = checkSeenEntry(seen[i]);
-        if (!s) continue;
-        seenUsed += 1;
-        await store.markSeen({ realm: s.realm, faction: s.faction, key: s.key, at: s.at, place: s.place });
+      const res = await store.applySend({
+        installHash,
+        addrHash,
+        today,
+        off: offEntries,
+        chars: charEntries,
+        seen: seenEntries,
+        maxChars: MAX_CHARS_PER_INSTALL,
+        maxDailyWrites,
+        maxDailyNewNames,
+        maxNewNamesPerAddrDay,
+        maxSendsPerDay: MAX_SENDS_PER_DAY,
+        maxSeenPerDay: MAX_SEEN_PER_DAY,
+      });
+      if (res.rateLimited) {
+        return jsonResponse(429, res.offApplied ? { ok: false, why: "rate_limit", off_applied: true } : { ok: false, why: "rate_limit" });
       }
-
-      await store.recordSend(installHash, today, seenUsed);
-      return jsonResponse(200, takenOff.length > 0 ? { ok: true, taken_off: takenOff } : { ok: true });
+      if (res.dailyBudget) {
+        return jsonResponse(429, res.offApplied ? { ok: false, why: "daily_budget", off_applied: true } : { ok: false, why: "daily_budget" });
+      }
+      return jsonResponse(200, res.takenOff.length > 0 ? { ok: true, taken_off: res.takenOff } : { ok: true });
     }
 
     return jsonResponse(404, { ok: false, why: "not_found" });
