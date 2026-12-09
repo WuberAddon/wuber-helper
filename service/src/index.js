@@ -1,20 +1,22 @@
-import { createD1ListStore, createListHandler, runScheduled } from "./lists.js";
+import { createD1ListStore, createListHandler, createListRebuilder, runScheduled } from "./lists.js";
 import { createHandler } from "./routes.js";
 import { createD1Store } from "./store-d1.js";
 
 const takeoffCounters = new Map();
 const sendCounters = new Map();
+const pendingRebuilds = new Map();
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method.toUpperCase() === "GET" && url.pathname.startsWith("/v1/list/")) {
       const listHandler = createListHandler({ listStore: createD1ListStore(env.DB) });
       return listHandler(request);
     }
     const store = createD1Store(env.DB);
-    const handler = createHandler({ store, env, takeoffCounters, sendCounters });
-    return handler(request);
+    const onListsChanged = createListRebuilder({ listStore: createD1ListStore(env.DB), pending: pendingRebuilds });
+    const handler = createHandler({ store, env, takeoffCounters, sendCounters, onListsChanged });
+    return handler(request, ctx);
   },
   async scheduled(_controller, env) {
     await runScheduled({

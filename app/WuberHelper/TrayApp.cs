@@ -135,6 +135,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly System.Windows.Forms.Timer _timer;
+    private readonly PollSchedule _schedule = new(DateTimeOffset.UtcNow);
+    private bool _polling;
+    private DateTimeOffset _viewRefreshedAt;
     private Form? _activeForm;
 
     public TrayApp()
@@ -153,16 +156,8 @@ internal sealed class TrayApp : ApplicationContext
         _tray = new NotifyIcon { Icon = icoStream is not null ? new Icon(icoStream) : SystemIcons.Application, Text = $"Wuber Helper {Program.GetDisplayVersion()}", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
 
-        _timer = new System.Windows.Forms.Timer { Interval = 15 * 60 * 1000 };
-        _timer.Tick += async (_, _) =>
-        {
-            if (ShouldRunPeriodicSync(_engine.Settings))
-            {
-                if (_engine.Settings.HasPendingRemovals) await _engine.SyncAsync();
-                else await _engine.RefreshAsync();
-                (_activeForm as MainWindow)?.RefreshView();
-            }
-        };
+        _timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        _timer.Tick += async (_, _) => await PollAsync();
         _timer.Start();
         ShowWindow();
         if (ShouldRunPeriodicSync(_engine.Settings))
@@ -173,6 +168,26 @@ internal sealed class TrayApp : ApplicationContext
 
     internal static bool ShouldRunPeriodicSync(HelperSettings settings) =>
         !settings.Paused && (settings.Characters.Count > 0 || settings.HasPendingRemovals);
+
+    private async Task PollAsync()
+    {
+        if (_polling) return;
+        _polling = true;
+        try
+        {
+            PollAction action = _schedule.Next(DateTimeOffset.UtcNow, _engine.Settings, GameProcess.IsRunning);
+            if (action == PollAction.None) return;
+            if (action == PollAction.SyncRemovals) await _engine.SyncAsync();
+            else _schedule.Report(DateTimeOffset.UtcNow, await _engine.RefreshAsync());
+            // Redrawing the window every few seconds would get in the way of someone using it.
+            if (action == PollAction.SyncRemovals || DateTimeOffset.UtcNow - _viewRefreshedAt >= TimeSpan.FromMinutes(1))
+            {
+                _viewRefreshedAt = DateTimeOffset.UtcNow;
+                (_activeForm as MainWindow)?.RefreshView();
+            }
+        }
+        finally { _polling = false; }
+    }
 
     private async Task RefreshAndUpdateAsync()
     {

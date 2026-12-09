@@ -14,7 +14,7 @@ The D1 database has four tables:
 - **`names`**: character name, realm type, faction, role (`d` driver, `c` clicker, `r` rider), last heard open timestamp, place number, last confirmed UTC day, and a salted SHA-256 hash of the install ID that added it.
 - **`removed`**: characters taken off via the website (`why = site`, recording the salted hash of the install that added them) or struck by an administrator (`why = strike`), per realm type.
 - **`installs`**: daily send and sighting counts per salted install hash, used only for daily rate limits and cleared after the day ends.
-- **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 16 `(realm, faction)` pairs, rebuilt every 15 minutes when marked dirty and served with `Cache-Control: public, max-age=300`.
+- **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 16 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`.
 
 ## What is never stored
 
@@ -24,7 +24,9 @@ The D1 database has four tables:
 
 ## How long a change takes
 
-- A change appears in the next list build (at most **15 minutes**) plus up to **5 minutes** of cache (`max-age=300`).
+- A send or removal rebuilds the changed list before it is answered, so the change is there within a few seconds (cache: `max-age=5`).
+- A list built less than 5 seconds ago is rebuilt once, about 5 seconds after that build, however many writes arrive meanwhile.
+- The scheduled job rebuilds anything still marked dirty every **15 minutes** (the safety net).
 - Copies already packaged inside addon downloads stay until the next addon release.
 
 ## Limits
@@ -46,7 +48,7 @@ The D1 database has four tables:
 
 ## Endpoints
 
-- `GET /v1/list/<realm>/<faction>.json` — returns the JSON list for one of the 16 `(realm, faction)` pairs, or `404` for an unknown realm type or faction.
+- `GET /v1/list/<realm>/<faction>.json` — returns the JSON list for one of the 16 `(realm, faction)` pairs (`304` with no body when `If-None-Match` matches its `ETag`), or `404` for an unknown realm type or faction.
 - `POST /v1/send` — submits ticked characters, unticked (`off`) characters, and `seen` driver sightings.
 - `POST /v1/forget` — removes all names added by an install.
 - `POST /v1/takeoff` — website removal for both factions of a realm type.

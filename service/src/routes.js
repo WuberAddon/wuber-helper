@@ -169,10 +169,21 @@ export function createHandler({
   maxDailyNewNames = MAX_DAILY_NEW_NAMES,
   maxNewNamesPerAddrDay = MAX_NEW_NAMES_PER_ADDR_DAY,
   maxCounterEntries = MAX_COUNTER_ENTRIES,
+  onListsChanged = null,
 }) {
   const salt = typeof env.INSTALL_SALT === "string" && env.INSTALL_SALT.length >= 16 ? env.INSTALL_SALT : null;
 
-  return async function handle(request) {
+  // The write has already succeeded: a failed rebuild is left to the cron.
+  async function listsChanged(ctx) {
+    if (!onListsChanged) return;
+    try {
+      await onListsChanged(ctx);
+    } catch {
+      console.error("list rebuild failed");
+    }
+  }
+
+  return async function handle(request, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method.toUpperCase();
@@ -217,6 +228,7 @@ export function createHandler({
       const realm = checkRealm(parsed.data.realm);
       if (!name || !realm) return jsonResponse(400, { ok: false, why: "bad_body" }, cors);
       await store.removeBothFactions({ realm, key: nameKey(name), why: "site", at: nowSec });
+      await listsChanged(ctx);
       return jsonResponse(200, { ok: true }, cors);
     }
 
@@ -240,6 +252,7 @@ export function createHandler({
       } else {
         await store.removeBothFactions({ realm, key, why: "strike", at: nowSec });
       }
+      await listsChanged(ctx);
       return jsonResponse(200, { ok: true });
     }
 
@@ -251,6 +264,7 @@ export function createHandler({
       if (!install) return jsonResponse(400, { ok: false, why: "bad_body" });
       const installHash = await sha256Hex(salt, install);
       await store.forgetInstall(installHash);
+      await listsChanged(ctx);
       return jsonResponse(200, { ok: true });
     }
 
@@ -307,6 +321,7 @@ export function createHandler({
         maxSendsPerDay: MAX_SENDS_PER_DAY,
         maxSeenPerDay: MAX_SEEN_PER_DAY,
       });
+      await listsChanged(ctx);
       if (res.rateLimited) {
         return jsonResponse(429, res.offApplied ? { ok: false, why: "rate_limit", off_applied: true } : { ok: false, why: "rate_limit" });
       }

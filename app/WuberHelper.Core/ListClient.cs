@@ -5,7 +5,7 @@ namespace WuberHelper.Core;
 
 public sealed record TakenOffEntry(string Name, string Realm, string Faction);
 
-public sealed record ListFetchResult(int StatusCode, RealmList? List);
+public sealed record ListFetchResult(int StatusCode, RealmList? List, string? ETag = null);
 
 public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null, bool OffApplied = false)
 {
@@ -57,15 +57,17 @@ public sealed class ListClient : IDisposable
         catch (JsonException) { return null; }
     }
 
-    public async Task<ListFetchResult> FetchListResultAsync(string realm, string faction, CancellationToken ct = default)
+    public async Task<ListFetchResult> FetchListResultAsync(string realm, string faction, CancellationToken ct = default, string? etag = null)
     {
         if (!ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) return new ListFetchResult(0, null);
         try
         {
-            using HttpResponseMessage res = await _http.GetAsync($"{_endpoints.Lists.TrimEnd('/')}/{realm}/{faction}.json", ct);
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{_endpoints.Lists.TrimEnd('/')}/{realm}/{faction}.json");
+            if (etag is not null) req.Headers.TryAddWithoutValidation("If-None-Match", etag);
+            using HttpResponseMessage res = await _http.SendAsync(req, ct);
             int code = (int)res.StatusCode;
             RealmList? list = res.IsSuccessStatusCode ? ParseAndValidateList(await res.Content.ReadAsStringAsync(ct), realm, faction) : null;
-            return new ListFetchResult(code, list);
+            return new ListFetchResult(code, list, list is null ? null : res.Headers.ETag?.ToString());
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ListFetchResult(0, null); }
     }
