@@ -1,5 +1,8 @@
 A small free Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers in about a second. It never touches the running game, and needs no account.
 
+## What's new
+- The Helper now tells Wuber when it last checked the list, so Wuber can show whether it's running.
+
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.
 2. Unzip it and run **WuberHelper.exe**. Windows will warn because the app isn't signed yet (we're getting a certificate): choose **More info**, then **Run anyway**.

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using WuberHelper.Core;
 using Xunit;
 
@@ -71,6 +72,7 @@ public sealed class ListClientAndWriterTests
 
             string luaText = File.ReadAllText(dataPath, Encoding.UTF8);
             Assert.Contains("WuberHelperData = { v = 1, made = 1765093320,", luaText);
+            Assert.Matches(@"WuberHelperData = \{ v = 1, made = 1765093320, checked = \d+,", luaText);
             Assert.DoesNotContain("Bad Role", luaText);
             Assert.DoesNotContain("]]", luaText);
 
@@ -78,6 +80,35 @@ public sealed class ListClientAndWriterTests
             Assert.Equal(2000, entryLines);
 
             VerifyWithLua51IfPresent(dataPath);
+        }
+        finally
+        {
+            if (Directory.Exists(tempGame)) Directory.Delete(tempGame, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Writer_HeaderHasCheckedTimestamp()
+    {
+        string tempGame = Path.Combine(Path.GetTempPath(), "wuber-checked-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var list = new RealmList(1, 1765093320, "EU-PvE", "H", [new ListEntry("Mia Farwalker", "d", 1765091400, 3)]);
+            var dict = new Dictionary<(string, string), RealmList> { [("EU-PvE", "H")] = list };
+
+            DataFileWriter.Write(tempGame, 16001, dict, [("EU-PvE", "H")], checkedUnixSeconds: 1765095000);
+            string dataPath = Path.Combine(tempGame, "Interface", "AddOns", "WuberHelper", "Data.lua");
+            string explicitText = File.ReadAllText(dataPath, Encoding.UTF8);
+            Assert.Contains("WuberHelperData = { v = 1, made = 1765093320, checked = 1765095000,", explicitText);
+
+            long before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            DataFileWriter.Write(tempGame, 16001, dict, [("EU-PvE", "H")]);
+            long after = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            string defaultText = File.ReadAllText(dataPath, Encoding.UTF8);
+            Match m = Regex.Match(defaultText, @"WuberHelperData = \{ v = 1, made = 1765093320, checked = (\d+),");
+            Assert.True(m.Success, $"Expected checked timestamp in header, got:\n{defaultText}");
+            long parsedChecked = long.Parse(m.Groups[1].Value);
+            Assert.InRange(parsedChecked, before - 2, after + 2);
         }
         finally
         {
@@ -179,7 +210,7 @@ public sealed class ListClientAndWriterTests
             UseShellExecute = false
         };
         psi.ArgumentList.Add("-e");
-        psi.ArgumentList.Add($"dofile('{escaped}'); assert(WuberHelperData.v == 1); assert(#WuberHelperData['EU-PvE'].H == 2000)");
+        psi.ArgumentList.Add($"dofile('{escaped}'); assert(WuberHelperData.v == 1); assert(type(WuberHelperData.checked) == 'number' and WuberHelperData.checked > 0); assert(#WuberHelperData['EU-PvE'].H == 2000)");
         using Process proc = Process.Start(psi)!;
         proc.WaitForExit();
         string err = proc.StandardError.ReadToEnd();
