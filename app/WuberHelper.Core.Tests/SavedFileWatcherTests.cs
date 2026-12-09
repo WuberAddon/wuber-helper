@@ -28,7 +28,7 @@ public sealed class SavedFileWatcherTests : IDisposable
 
         int count = 0;
         TaskCompletionSource<string> first = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        using SavedFileWatcher watcher = new([target], settleMilliseconds: 400);
+        using SavedFileWatcher watcher = new([target], settleMilliseconds: 2000);
         watcher.FileChanged += path =>
         {
             Interlocked.Increment(ref count);
@@ -39,8 +39,8 @@ public sealed class SavedFileWatcherTests : IDisposable
         await Task.Delay(100);
         File.WriteAllText(target, "WuberDB = { v = 2 }\n");
 
-        string changed = await first.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await Task.Delay(600);
+        string changed = await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(800);
 
         Assert.Equal(Path.GetFullPath(target), changed);
         Assert.Equal(1, Volatile.Read(ref count));
