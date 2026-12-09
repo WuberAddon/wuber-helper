@@ -152,14 +152,11 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                 anyNotModified = true;
             }
         }
-        if (anyUpdated)
+        if (anyUpdated || anyNotModified)
         {
-            DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets);
-            LastFetchedAt = _clock();
-        }
-        else if (anyNotModified && LastFetchedAt is null && _heldLists.Count > 0)
-        {
-            LastFetchedAt = _clock();
+            DateTimeOffset now = _clock();
+            DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds());
+            LastFetchedAt = now;
         }
         return anyUpdated || anyNotModified;
     }
