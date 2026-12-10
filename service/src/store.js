@@ -12,6 +12,7 @@ const REQUIRED_METHODS = [
   "countInstallNames",
   "hasName",
   "dropOlderThan",
+  "countVersion",
 ];
 
 /** Verify a store implementation provides every required method. */

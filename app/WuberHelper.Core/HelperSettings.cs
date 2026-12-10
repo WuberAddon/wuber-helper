@@ -42,6 +42,8 @@ public sealed class HelperSettings
     public bool Paused { get; set; }
     public bool PendingForget { get; set; }
     public bool StartWithWindows { get; set; }
+    public string? DismissedUpdate { get; set; }
+    public string? NotifiedUpdate { get; set; }
     public List<CharacterChoice> Characters { get; set; } = new();
     [JsonIgnore]
     public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
@@ -96,7 +98,7 @@ public sealed class HelperSettings
         return ServiceEndpoints.BuiltIn;
     }
 
-    private static bool IsAllowedWuberUrl(string? url) =>
+    internal static bool IsAllowedWuberUrl(string? url) =>
         Uri.TryCreate(url, UriKind.Absolute, out Uri? u) &&
         u.Scheme == Uri.UriSchemeHttps &&
         (u.Host.Equals("wuber.io", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".wuber.io", StringComparison.OrdinalIgnoreCase));

@@ -62,7 +62,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     public CoreEngineAdapter(HelperSettings settings, ServiceEndpoints endpoints)
     {
         Settings = settings;
-        _client = new ListClient(new HttpClient(), endpoints);
+        _client = new ListClient(new HttpClient(), endpoints, Program.GetDisplayVersion());
         _engine = new Engine(Settings, _client, _sendLog, HelperSettings.DefaultPath);
         GameInfo = GameFolders.Find(Settings.GameFolder);
         if (GameInfo.Found && GameInfo.ClientFolder is not null) _engine.LoadCachedLists(GameInfo.ClientFolder);
@@ -76,6 +76,8 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
         _engine = engine;
         GameInfo = gameInfo;
     }
+
+    public UpdateNotice CreateUpdateNotice() => new(_client, Settings, SaveSettings);
 
     public void AttachWatcher()
     {
@@ -137,6 +139,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly System.Windows.Forms.Timer _timer;
     private readonly PollSchedule _schedule = new(DateTimeOffset.UtcNow);
     private bool _polling;
+    private readonly UpdateNotice _updates;
+    private bool _checkingUpdate;
+    private string? _balloonUrl;
     private DateTimeOffset _viewRefreshedAt;
     private Form? _activeForm;
 
@@ -145,6 +150,7 @@ internal sealed class TrayApp : ApplicationContext
         HelperSettings settings = HelperSettings.Load();
         ServiceEndpoints endpoints = Task.Run(() => HelperSettings.FetchEndpointsAsync()).GetAwaiter().GetResult();
         _engine = new CoreEngineAdapter(settings, endpoints);
+        _updates = _engine.CreateUpdateNotice();
 
         _pauseItem = new ToolStripMenuItem(settings.Paused ? "Resume" : "Pause", null, (_, _) => TogglePause());
         var menu = new ContextMenuStrip();
@@ -155,9 +161,14 @@ internal sealed class TrayApp : ApplicationContext
         using Stream? icoStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("WuberHelper.Resources.wuber.ico");
         _tray = new NotifyIcon { Icon = icoStream is not null ? new Icon(icoStream) : SystemIcons.Application, Text = $"Wuber Helper {Program.GetDisplayVersion()}", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
+        _tray.BalloonTipClicked += (_, _) => { if (_balloonUrl is not null) OpenUrl(_balloonUrl); };
 
         _timer = new System.Windows.Forms.Timer { Interval = 1000 };
-        _timer.Tick += async (_, _) => await PollAsync();
+        _timer.Tick += async (_, _) =>
+        {
+            _ = CheckForUpdateAsync();
+            await PollAsync();
+        };
         _timer.Start();
         ShowWindow();
         if (ShouldRunPeriodicSync(_engine.Settings))
@@ -189,6 +200,27 @@ internal sealed class TrayApp : ApplicationContext
         finally { _polling = false; }
     }
 
+    private async Task CheckForUpdateAsync()
+    {
+        if (_checkingUpdate) return;
+        _checkingUpdate = true;
+        try
+        {
+            if (!await _updates.CheckIfDueAsync(DateTimeOffset.UtcNow)) return;
+            ShowUpdateInWindow();
+            if (_updates.TakeTrayNotice() is { } release)
+            {
+                _balloonUrl = release.Url;
+                _tray.ShowBalloonTip(10000, "Wuber Helper", $"Wuber Helper {release.Latest} is out: click to get it.", ToolTipIcon.Info);
+            }
+        }
+        finally { _checkingUpdate = false; }
+    }
+
+    private void ShowUpdateInWindow() => (_activeForm as MainWindow)?.ShowUpdate(_updates.Visible, _updates.Dismiss);
+
+    private static void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+
     private async Task RefreshAndUpdateAsync()
     {
         if (!_engine.Settings.Paused && _engine.Settings.HasPendingRemovals)
@@ -217,7 +249,8 @@ internal sealed class TrayApp : ApplicationContext
             if (_engine.Settings.Characters.Count == 0)
                 _activeForm = new FirstRunWindow(_engine, OnJoined);
             else
-                _activeForm = new MainWindow(_engine, _startup, openUrl: u => Process.Start(new ProcessStartInfo(u) { UseShellExecute = true }));
+                _activeForm = new MainWindow(_engine, _startup, openUrl: OpenUrl);
+            ShowUpdateInWindow();
         }
         (_activeForm as MainWindow)?.RefreshView();
         _activeForm.Show();

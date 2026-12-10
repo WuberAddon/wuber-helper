@@ -4,6 +4,14 @@ compatibility_date = "2026-12-01"
 workers_dev = false
 routes = [{ pattern = "helper.wuber.io", custom_domain = true }]
 
+[vars]
+# The newest released Helper. A release only changes this line.
+HELPER_LATEST = "1.0.7"
+HELPER_URL = "https://wuber.io/helper/"
+# Uploads from a Helper older than this (or sending no version) are not stored. Empty = store all.
+# Helper 1.0.6 and older send no version, so any value here stops storing their uploads too.
+HELPER_MIN_VERSION = ""
+
 [triggers]
 crons = ["*/15 * * * *"]
 

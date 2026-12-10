@@ -454,6 +454,13 @@ export function createD1Store(db) {
     async hasName(realm, faction, key) {
       return Boolean(await q("SELECT 1 AS ok FROM names WHERE realm = ? AND faction = ? AND key = ?", realm, faction, key).first());
     },
+    async countVersion({ day, version, dropped }) {
+      await q(
+        "INSERT INTO helper_versions (day, version, sends, dropped) VALUES (?, ?, 1, ?) " +
+          "ON CONFLICT(day, version) DO UPDATE SET sends = sends + 1, dropped = dropped + excluded.dropped",
+        day, version, dropped ? 1 : 0,
+      ).run();
+    },
     async dropOlderThan(cutoffDay, today) {
       const pairs = await q("SELECT DISTINCT realm, faction FROM names WHERE confirmed_day < ?", cutoffDay).all();
       await q("DELETE FROM names WHERE confirmed_day < ?", cutoffDay).run();

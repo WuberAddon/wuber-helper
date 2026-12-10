@@ -40,4 +40,6 @@ For a code-only change (no change to `schema.sql`), from the `service/` folder o
    ```
    Send the `etag` it shows back in an `If-None-Match` header: the answer must be `304`.
 
+When `schema.sql` gained a table, run `npx wrangler d1 execute wuber-helper --remote --file schema.sql` before deploying (it only creates what is missing).
+
 To go back to the previous version: `npx wrangler rollback`.

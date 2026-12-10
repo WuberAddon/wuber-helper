@@ -20,6 +20,7 @@ import {
   nameKey,
   utcDay,
 } from "./check.js";
+import { isOlder, latestHelper, parseVersion } from "./version.js";
 
 const enc = new TextEncoder();
 
@@ -196,6 +197,12 @@ export function createHandler({
       return new Response(null, { status: 204, headers: takeoffCorsHeaders() });
     }
 
+    if (path === "/v1/helper/latest" && method === "GET") {
+      const info = latestHelper(env);
+      if (!info) return jsonResponse(404, { ok: false, why: "not_found" });
+      return jsonResponse(200, info, { "cache-control": "public, max-age=300" });
+    }
+
     if (method !== "POST") {
       return jsonResponse(404, { ok: false, why: "not_found" });
     }
@@ -307,13 +314,27 @@ export function createHandler({
         if (s) seenEntries.push(s);
       }
 
+      const version = parseVersion(request.headers.get("x-wuber-helper"));
+      const minVersion = parseVersion(env.HELPER_MIN_VERSION);
+      // Too old: the upload is answered as fine, so the app does not retry, but nothing new is stored.
+      const dropped = minVersion !== null && (version === null || isOlder(version, minVersion));
+      try {
+        await store.countVersion({ day: today, version: version ?? "none", dropped });
+      } catch {
+        console.error("version count failed");
+      }
+      const info = latestHelper(env);
+      const update = info && (version === null || isOlder(version, info.latest)) ? { update: info } : {};
+      // Taking a name off always works, whatever the version.
+      if (dropped && offEntries.length === 0) return jsonResponse(200, { ok: true, ...update });
+
       const res = await store.applySend({
         installHash,
         addrHash,
         today,
         off: offEntries,
-        chars: charEntries,
-        seen: seenEntries,
+        chars: dropped ? [] : charEntries,
+        seen: dropped ? [] : seenEntries,
         maxChars: MAX_CHARS_PER_INSTALL,
         maxDailyWrites,
         maxDailyNewNames,
@@ -328,7 +349,7 @@ export function createHandler({
       if (res.dailyBudget) {
         return jsonResponse(429, res.offApplied ? { ok: false, why: "daily_budget", off_applied: true } : { ok: false, why: "daily_budget" });
       }
-      return jsonResponse(200, res.takenOff.length > 0 ? { ok: true, taken_off: res.takenOff } : { ok: true });
+      return jsonResponse(200, { ok: true, ...(res.takenOff.length > 0 ? { taken_off: res.takenOff } : {}), ...update });
     }
 
     return jsonResponse(404, { ok: false, why: "not_found" });
