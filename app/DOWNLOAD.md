@@ -29,7 +29,7 @@ It never sends your account folder name, file paths, gold, rides, notes, blocks,
 
 ## How long a change takes
 
-- A change is on the list within a few seconds. While World of Warcraft is running, your Helper checks for changes about every 10 seconds (it looks at the names of running programs only to see whether the game is open). The game loads them at your next login or `/reload`.
+- A change is on the list within a few seconds. While World of Warcraft is running, your Helper checks for changes about once a minute (it looks at the names of running programs only to see whether the game is open). The game loads them at your next login or `/reload`.
 - If a quick update is ever missed, the list is rebuilt anyway within **15 minutes**.
 - Copies already packaged inside addon downloads stay until the next addon release.
 - Any character not confirmed by a Helper for **30 days** is removed automatically.

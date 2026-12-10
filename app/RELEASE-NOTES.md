@@ -1,7 +1,8 @@
-A small free Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers in about a second. It never touches the running game, and needs no account.
+A small free Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers within about a minute. It never touches the running game, and needs no account.
 
 ## What's new
-- The Helper now tells Wuber when it last checked the list, so Wuber can show whether it's running.
+- Faster list: while World of Warcraft is running, new names reach your Helper within about a minute. The game shows them at your next login or `/reload`.
+- To know when the game is open, the Helper looks at the names of running programs.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.

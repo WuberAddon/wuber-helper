@@ -29,14 +29,14 @@ public class FetchTimingTests
     }
 
     [Fact]
-    public void Poll_EveryTenSecondsWhileTheGameRuns()
+    public void Poll_EverySixtySecondsWhileTheGameRuns()
     {
         var schedule = new PollSchedule(Start);
         HelperSettings settings = Listed();
-        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(9), settings, () => true));
-        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(10), settings, () => true));
-        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(19), settings, () => true));
-        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(20), settings, () => true));
+        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(59), settings, () => true));
+        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(60), settings, () => true));
+        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(119), settings, () => true));
+        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(120), settings, () => true));
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public class FetchTimingTests
         HelperSettings settings = Listed();
         for (int s = 0; s <= 3600; s++)
             Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(s), settings, () => false));
-        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(3610), settings, () => true));
+        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(3660), settings, () => true));
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public class FetchTimingTests
         var schedule = new PollSchedule(Start);
         HelperSettings settings = Listed();
         DateTimeOffset now = Start;
-        foreach (int wait in new[] { 20, 40, 80, 160, 300, 300 })
+        foreach (int wait in new[] { 120, 240, 300, 300 })
         {
             schedule.Report(now, ok: false);
             Assert.Equal(PollAction.None, schedule.Next(now.AddSeconds(wait - 1), settings, () => true));
@@ -72,7 +72,7 @@ public class FetchTimingTests
             Assert.Equal(PollAction.RefreshLists, schedule.Next(now, settings, () => true));
         }
         schedule.Report(now, ok: true);
-        Assert.Equal(PollAction.RefreshLists, schedule.Next(now.AddSeconds(10), settings, () => true));
+        Assert.Equal(PollAction.RefreshLists, schedule.Next(now.AddSeconds(60), settings, () => true));
     }
 
     [Fact]

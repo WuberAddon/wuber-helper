@@ -8,8 +8,9 @@ public enum PollAction { None, RefreshLists, SyncRemovals }
 /// </summary>
 public sealed class PollSchedule(DateTimeOffset start)
 {
-    // Short enough that a new name arrives within seconds. An unchanged list answers 304 with no body.
-    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
+    // A new name arrives within about a minute, at 60 requests per player-hour, which keeps the service's
+    // request count low. An unchanged list answers 304 with no body.
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan RemovalRetry = TimeSpan.FromMinutes(15);
 

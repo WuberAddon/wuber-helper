@@ -179,7 +179,7 @@ internal sealed class TrayApp : ApplicationContext
             if (action == PollAction.None) return;
             if (action == PollAction.SyncRemovals) await _engine.SyncAsync();
             else _schedule.Report(DateTimeOffset.UtcNow, await _engine.RefreshAsync());
-            // Redrawing the window every few seconds would get in the way of someone using it.
+            // Redrawing the window more than once a minute would get in the way of someone using it.
             if (action == PollAction.SyncRemovals || DateTimeOffset.UtcNow - _viewRefreshedAt >= TimeSpan.FromMinutes(1))
             {
                 _viewRefreshedAt = DateTimeOffset.UtcNow;
