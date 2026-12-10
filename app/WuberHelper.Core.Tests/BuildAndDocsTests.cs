@@ -33,10 +33,10 @@ public sealed class BuildAndDocsTests
         Assert.Contains("already on the list", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("install number", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("15 minutes", text, StringComparison.Ordinal);
-        Assert.Contains("5 minutes", text, StringComparison.Ordinal);
+        Assert.Contains("within a few seconds", text, StringComparison.Ordinal);
         Assert.Contains("30 days", text, StringComparison.Ordinal);
         Assert.Contains("15 minutes", serviceText, StringComparison.Ordinal);
-        Assert.Contains("5 minutes", serviceText, StringComparison.Ordinal);
+        Assert.Contains("within a few seconds", serviceText, StringComparison.Ordinal);
         Assert.Contains("30 days", serviceText, StringComparison.Ordinal);
         Assert.Contains("Get-FileHash", text, StringComparison.Ordinal);
         Assert.Contains("gh attestation verify", text, StringComparison.Ordinal);

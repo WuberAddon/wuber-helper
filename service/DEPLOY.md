@@ -27,3 +27,17 @@ Run these commands from the `service/` folder. Secrets belong only in Worker sec
    ```
 6. In the Cloudflare dashboard, open **Workers & Pages**, select `wuber-helper`, open **Settings** -> **Domains**, and check that `helper.wuber.io` is listed (add it there if it is not).
 7. Open `https://helper.wuber.io/v1/list/EU-PvE/H.json`: it must show `{"v":1,...,"names":[]}`. Then report `live`.
+
+## Updating the live service
+
+For a code-only change (no change to `schema.sql`), from the `service/` folder of an up-to-date `main`:
+
+1. `npm test`
+2. `npx wrangler deploy`
+3. Check that the list answers with the new headers:
+   ```sh
+   curl -si https://helper.wuber.io/v1/list/EU-PvE/H.json
+   ```
+   Send the `etag` it shows back in an `If-None-Match` header: the answer must be `304`.
+
+To go back to the previous version: `npx wrangler rollback`.

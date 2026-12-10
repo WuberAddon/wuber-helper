@@ -131,7 +131,7 @@ public sealed class StorePackageTests
 
         Assert.Contains("https://wuber.io/privacy/helper/", text, StringComparison.Ordinal);
         Assert.Contains("15 minutes", text, StringComparison.Ordinal);
-        Assert.Contains("5 minutes", text, StringComparison.Ordinal);
+        Assert.Contains("within a few seconds", text, StringComparison.Ordinal);
         Assert.Contains("30 days", text, StringComparison.Ordinal);
         Assert.False(Regex.IsMatch(text, @"(?:^|[\s""'`(])[A-Za-z]:[/\\]"), "STORE-LISTING.md must not contain local drive paths.");
         Assert.DoesNotContain("A2g", text, StringComparison.OrdinalIgnoreCase);

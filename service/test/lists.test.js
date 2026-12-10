@@ -287,7 +287,7 @@ test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list for a
   const hit = await handler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"));
   assert.equal(hit.status, 200);
   assert.equal(hit.headers.get("content-type"), "application/json");
-  assert.equal(hit.headers.get("cache-control"), "public, max-age=300");
+  assert.equal(hit.headers.get("cache-control"), "public, max-age=5");
   assert.equal(await hit.text(), body);
 
   for (const realm of REALMS) {
@@ -295,7 +295,7 @@ test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list for a
       if (realm === "EU-PvE" && faction === "H") continue;
       const empty = await handler(new Request(`https://helper.wuber.io/v1/list/${realm}/${faction}.json`));
       assert.equal(empty.status, 200, `expected 200 for ${realm}/${faction}`);
-      assert.equal(empty.headers.get("cache-control"), "public, max-age=300");
+      assert.equal(empty.headers.get("cache-control"), "public, max-age=5");
       assert.deepEqual(await empty.json(), { v: 1, made: 0, realm, faction, names: [] });
     }
   }
@@ -390,7 +390,7 @@ test("worker fetch and scheduled wire GET /v1/list, POST writes, and cron drop+r
 
   const getRes = await worker.fetch(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"), env);
   assert.equal(getRes.status, 200);
-  assert.equal(getRes.headers.get("cache-control"), "public, max-age=300");
+  assert.equal(getRes.headers.get("cache-control"), "public, max-age=5");
 
   const badGet = await worker.fetch(new Request("https://helper.wuber.io/v1/list/EU-RPPvP/H.json"), env);
   assert.equal(badGet.status, 404);

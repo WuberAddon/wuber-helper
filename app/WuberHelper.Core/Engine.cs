@@ -4,17 +4,30 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
 {
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly Dictionary<(string Realm, string Faction), RealmList> _heldLists = new();
+    private readonly Dictionary<(string Realm, string Faction), string> _etags = new();
+    // The poll timer and a saved-file send can both refresh; only one may write Data.lua at a time.
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private (string Folder, DateTimeOffset At)? _lastWrite;
+    private static readonly TimeSpan CheckedRewriteEvery = TimeSpan.FromMinutes(1);
 
     public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => _heldLists;
     public DateTimeOffset? LastFetchedAt { get; private set; }
 
-    public void SeedHeldList(RealmList list) => _heldLists[(list.Realm, list.Faction)] = list;
+    public void SeedHeldList(RealmList list)
+    {
+        _heldLists[(list.Realm, list.Faction)] = list;
+        _etags.Remove((list.Realm, list.Faction));
+    }
 
     public bool LoadCachedLists(string gameClientFolder)
     {
         (Dictionary<(string Realm, string Faction), RealmList> lists, DateTimeOffset? fetchedAt) = DataFileWriter.Read(gameClientFolder);
         if (lists.Count == 0) return false;
-        foreach (var kv in lists) _heldLists[kv.Key] = kv.Value;
+        foreach (var kv in lists)
+        {
+            _heldLists[kv.Key] = kv.Value;
+            _etags.Remove(kv.Key);
+        }
         LastFetchedAt = fetchedAt;
         return true;
     }
@@ -136,15 +149,24 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     public async Task<bool> RefreshAsync(string? gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
         if (settings.Paused || string.IsNullOrEmpty(gameClientFolder)) return false;
+        await _refreshGate.WaitAsync(ct);
+        try { return await RefreshOneAtATimeAsync(gameClientFolder, interfaceVersion, ct); }
+        finally { _refreshGate.Release(); }
+    }
+
+    private async Task<bool> RefreshOneAtATimeAsync(string gameClientFolder, int? interfaceVersion, CancellationToken ct)
+    {
         var targets = settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
         bool anyUpdated = false;
         bool anyNotModified = false;
         foreach ((string realm, string faction) in targets)
         {
-            ListFetchResult res = await client.FetchListResultAsync(realm, faction, ct);
+            ListFetchResult res = await client.FetchListResultAsync(realm, faction, ct, _etags.GetValueOrDefault((realm, faction)));
             if (res.List is not null)
             {
                 _heldLists[(realm, faction)] = res.List;
+                if (res.ETag is not null) _etags[(realm, faction)] = res.ETag;
+                else _etags.Remove((realm, faction));
                 anyUpdated = true;
             }
             else if (res.StatusCode == 304)
@@ -155,7 +177,22 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         if (anyUpdated || anyNotModified)
         {
             DateTimeOffset now = _clock();
-            DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds());
+            // Unchanged lists only move the "checked" time, so that is written at most once a minute.
+            if (anyUpdated || _lastWrite is not { } last || last.Folder != gameClientFolder || now - last.At >= CheckedRewriteEvery)
+            {
+                try
+                {
+                    DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds());
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // The next fetch must bring the whole list again so it can be written then.
+                    _etags.Clear();
+                    _lastWrite = null;
+                    return false;
+                }
+                _lastWrite = (gameClientFolder, now);
+            }
             LastFetchedAt = now;
         }
         return anyUpdated || anyNotModified;

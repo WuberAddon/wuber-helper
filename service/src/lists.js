@@ -1,7 +1,11 @@
 import { FACTIONS, REALMS, checkFaction, checkRealm, utcDay } from "./check.js";
 
 export const MAX_LIST_ENTRIES = 2000;
-export const LIST_CACHE_CONTROL = "public, max-age=300";
+export const LIST_CACHE_CONTROL = "public, max-age=5";
+/** A list that was built less than this long ago waits before it is built again. */
+export const REBUILD_GAP_MS = 5000;
+/** Keeps one request well inside D1's per-request query limit; the cron picks up the rest. */
+export const MAX_REBUILDS_PER_REQUEST = 8;
 
 const ROLE_RANK = { d: 0, c: 1, r: 2 };
 const LIST_PATH_RE = /^\/v1\/list\/([^/]+)\/([^/]+)\.json$/;
@@ -50,7 +54,7 @@ export function createD1ListStore(db) {
   return {
     async getDirtyLists() {
       const res = await q(
-        `SELECT realm, faction, ver FROM lists WHERE realm IN (${REALM_PLACEHOLDERS}) AND dirty = 1`,
+        `SELECT realm, faction, ver, made FROM lists WHERE realm IN (${REALM_PLACEHOLDERS}) AND dirty = 1`,
         ...REALMS,
       ).all();
       return res?.results || [];
@@ -67,7 +71,7 @@ export function createD1ListStore(db) {
       await q(
         "INSERT INTO lists (realm, faction, body, made, dirty, ver) VALUES (?, ?, ?, ?, 0, 0) " +
           "ON CONFLICT(realm, faction) DO UPDATE SET body = excluded.body, made = excluded.made, " +
-          "dirty = CASE WHEN lists.ver = ? THEN 0 ELSE lists.dirty END",
+          "dirty = CASE WHEN lists.ver = ? THEN 0 ELSE 1 END",
         realm,
         faction,
         body,
@@ -82,19 +86,98 @@ export function createD1ListStore(db) {
   };
 }
 
+async function rebuildList(listStore, { realm, faction, ver }, nowSec) {
+  const rows = await listStore.getNamesForList(realm, faction);
+  const body = buildListPayload(realm, faction, rows, nowSec);
+  await listStore.saveList(realm, faction, body, nowSec, ver);
+}
+
 /** Rebuild up to maxPerRun dirty lists and clear their dirty flag. */
 export async function rebuildDirtyLists({ listStore, nowSec, maxPerRun = 16 }) {
   const dirty = await listStore.getDirtyLists();
   const batch = dirty.slice(0, maxPerRun);
   const rebuilt = [];
-  for (const { realm, faction, ver } of batch) {
+  for (const entry of batch) {
+    const { realm, faction } = entry;
     if (!checkRealm(realm) || !checkFaction(faction)) continue;
-    const rows = await listStore.getNamesForList(realm, faction);
-    const body = buildListPayload(realm, faction, rows, nowSec);
-    await listStore.saveList(realm, faction, body, nowSec, ver);
+    await rebuildList(listStore, entry, nowSec);
     rebuilt.push({ realm, faction });
   }
   return rebuilt;
+}
+
+/**
+ * Create the function that rebuilds changed lists straight after a write.
+ * A list not built in the last gapMs is rebuilt before the function returns.
+ * Otherwise one delayed rebuild is queued with ctx.waitUntil, and every write
+ * that arrives while it waits shares it. `pending` is per Worker isolate; the
+ * stored build time spaces rebuilds across isolates. The cron stays the safety net.
+ */
+export function createListRebuilder({
+  listStore,
+  now = () => Date.now(),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  gapMs = REBUILD_GAP_MS,
+  pending = new Map(),
+}) {
+  const dirtyLists = async () =>
+    (await listStore.getDirtyLists()).filter((d) => checkRealm(d.realm) && checkFaction(d.faction));
+  const waitFor = (made) => Math.min(gapMs, (made || 0) * 1000 + gapMs - now());
+
+  function queueLater(key, delayMs, ctx) {
+    if (!ctx?.waitUntil) return;
+    const since = pending.get(key);
+    // An entry older than two gaps belongs to a request that was cut off.
+    if (since !== undefined && now() - since < 2 * gapMs) return;
+    pending.set(key, now());
+    ctx.waitUntil(
+      (async () => {
+        try {
+          await sleep(delayMs);
+        } finally {
+          // Cleared before reading, so a later write queues its own rebuild.
+          pending.delete(key);
+        }
+        const entry = (await dirtyLists()).find((d) => `${d.realm}/${d.faction}` === key);
+        if (entry) await rebuildList(listStore, entry, Math.floor(now() / 1000));
+      })().catch(() => console.error("delayed list rebuild failed")),
+    );
+  }
+
+  return async function rebuildAfterWrite(ctx) {
+    const built = new Set();
+    for (const entry of (await dirtyLists()).slice(0, MAX_REBUILDS_PER_REQUEST)) {
+      const key = `${entry.realm}/${entry.faction}`;
+      const wait = waitFor(entry.made);
+      if (wait > 0) {
+        queueLater(key, wait, ctx);
+        continue;
+      }
+      await rebuildList(listStore, entry, Math.floor(now() / 1000));
+      built.add(key);
+    }
+    if (built.size === 0) return;
+    // A write that landed during a build leaves its list dirty: build it again shortly.
+    for (const d of await dirtyLists()) {
+      const key = `${d.realm}/${d.faction}`;
+      if (built.has(key)) queueLater(key, gapMs, ctx);
+    }
+  };
+}
+
+/** Strong ETag over the exact list body. */
+export async function listEtag(body) {
+  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(body));
+  return `"${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")}"`;
+}
+
+/** True when If-None-Match names this ETag; a W/ prefix added in transit still matches. */
+export function etagMatches(header, etag) {
+  if (!header) return false;
+  return header.split(",").some((part) => {
+    const tag = part.trim().replace(/^W\//, "");
+    return tag === etag || tag === "*";
+  });
 }
 
 /** Run the scheduled 30-day expiry and dirty list rebuild. */
@@ -138,12 +221,14 @@ export function createListHandler({ listStore }) {
     }
     const row = await listStore.getList(parsed.realm, parsed.faction);
     const body = row?.body || buildListPayload(parsed.realm, parsed.faction, [], 0);
+    const etag = await listEtag(body);
+    const headers = { "cache-control": LIST_CACHE_CONTROL, etag };
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      return new Response(null, { status: 304, headers });
+    }
     return new Response(body, {
       status: 200,
-      headers: {
-        "content-type": "application/json",
-        "cache-control": LIST_CACHE_CONTROL,
-      },
+      headers: { "content-type": "application/json", ...headers },
     });
   };
 }

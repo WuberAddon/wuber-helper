@@ -25,7 +25,8 @@ Only four things are sent:
 - **Kept privately by the service:** the day each name was last confirmed, your install number scrambled with a salted hash (never the raw number itself), removals, and daily send counts per scrambled install number. No network addresses are stored in the database or logs.
 
 ### Timing and leaving
-- A change appears in the next list build (at most **15 minutes**) plus up to **5 minutes** of cache.
+- A change is on the list within a few seconds. While World of Warcraft is running, your Helper checks for changes about once a minute (it looks at the names of running programs only to see whether the game is open). The game loads them at your next login or `/reload`.
+- If a quick update is ever missed, the list is rebuilt anyway within **15 minutes**.
 - Any character not confirmed by a Helper for **30 days** is removed automatically.
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 

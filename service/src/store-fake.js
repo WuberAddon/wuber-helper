@@ -342,7 +342,7 @@ export function createFakeStore() {
     async getDirtyLists() {
       const out = [];
       for (const cur of lists.values()) {
-        if (cur.dirty === 1) out.push({ realm: cur.realm, faction: cur.faction, ver: cur.ver });
+        if (cur.dirty === 1) out.push({ realm: cur.realm, faction: cur.faction, ver: cur.ver, made: cur.made });
       }
       return out;
     },
@@ -362,7 +362,7 @@ export function createFakeStore() {
         faction,
         body,
         made,
-        dirty: stillSameVer ? 0 : cur.dirty,
+        dirty: stillSameVer ? 0 : 1,
         ver: cur?.ver || 0,
       });
     },
