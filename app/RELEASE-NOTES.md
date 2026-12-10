@@ -1,7 +1,7 @@
 A small free Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers within about a minute. It never touches the running game, and needs no account.
 
 ## What's new
-- The Helper no longer files a character under another character's realm type, so Roleplay players get the right driver list.
+- The Helper now tells you when a new version is out.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.

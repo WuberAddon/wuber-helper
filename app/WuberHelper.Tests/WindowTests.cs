@@ -1412,12 +1412,12 @@ public sealed class WindowTests
     }
 
     [Fact]
-    public void AppManifest_VersionIs1060()
+    public void AppManifest_VersionIs1070()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         string manifestPath = Path.Combine(repoRoot, "WuberHelper", "app.manifest");
         string xml = File.ReadAllText(manifestPath);
-        Assert.Contains("version=\"1.0.6.0\"", xml, StringComparison.Ordinal);
+        Assert.Contains("version=\"1.0.7.0\"", xml, StringComparison.Ordinal);
     }
 
     [Fact]
