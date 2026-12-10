@@ -219,11 +219,14 @@ public sealed class MainWindow : ThemedForm
         foreach (CharacterChoice c in _engine.Settings.Characters)
         {
             bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
+            // Saved under a realm type the game file does not give this character: it can be unticked, not joined.
+            bool unknownRealm = !listMeMap.ContainsKey((c.Name.ToLowerInvariant(), c.Realm))
+                && listMeMap.ContainsKey((c.Name.ToLowerInvariant(), AccountSnapshot.UnknownRealmType));
             string fac = c.Faction == "A" ? "Alliance" : "Horde";
             string role = c.Role switch { "d" => "Driver", "c" => "Clicker", _ => "Rider" };
             string status = GetCharacterStatus(c, listMe);
 
-            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe, Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
+            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe && (!unknownRealm || c.Ticked), Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
             bool reverting = false;
             cb.CheckedChanged += async (_, _) =>
             {
@@ -247,7 +250,7 @@ public sealed class MainWindow : ThemedForm
                 RefreshView();
             };
 
-            TagLabel realmTag = WuberTheme.CreateTag(c.Realm, WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
+            TagLabel realmTag = WuberTheme.CreateTag(unknownRealm ? "Unknown realm type" : c.Realm, WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
             realmTag.Anchor = AnchorStyles.Left;
             realmTag.Margin = new Padding(0, 3, 14, 3);
             var facLbl = new Label { Text = fac, AutoSize = true, Font = WuberTheme.UiFont, ForeColor = listMe ? WuberTheme.Text : WuberTheme.Dim, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };

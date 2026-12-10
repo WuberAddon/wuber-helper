@@ -117,7 +117,8 @@ public sealed class FirstRunWindow : ThemedForm
                 Margin = new Padding(0, 4, 14, 4)
             };
             Control realmCtrl = WuberTheme.CreateTag(
-                supportedRealm ? ch.RealmType : "Not listed yet on this realm type",
+                supportedRealm ? ch.RealmType
+                    : ch.RealmType == AccountSnapshot.UnknownRealmType ? "Unknown realm type" : "Not listed yet on this realm type",
                 WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
             realmCtrl.Margin = new Padding(0, 4, 14, 4);
 

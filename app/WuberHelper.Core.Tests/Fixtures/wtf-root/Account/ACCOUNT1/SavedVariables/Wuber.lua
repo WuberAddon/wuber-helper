@@ -28,12 +28,14 @@ WuberDB = {
 		["shy lock"] = {
 			["name"] = "Shy Lock",
 			["at"] = 1763410000,
+			["ruleset"] = "EU-PvE",
 			["unlisted"] = true,
 		},
 		["dan driver"] = {
 			["addr"] = "Dan Driver",
 			["name"] = "Dan Driver",
 			["at"] = 1763390000,
+			["ruleset"] = "EU-PvE",
 		},
 	},
 }

@@ -23,6 +23,7 @@ public sealed class SavedFileReaderTests
         Assert.True(shy.Unlisted);
         Assert.Equal(1763410000, shy.At);
         Assert.Equal("EU-PvE", shy.RealmType);
+        // (its own tag in the file; the account-wide ruleset is never borrowed)
 
         DriverSighting dan = Assert.Single(result.Snapshot.Sightings, s => s.Name == "Dan Driver");
         Assert.False(dan.Unlisted);
@@ -54,7 +55,7 @@ public sealed class SavedFileReaderTests
     }
 
     [Fact]
-    public void Characters_ListMeAndWasDriverAndRulesetFallback_BothBranches()
+    public void Characters_ListMeAndWasDriver_OwnRulesetOrUnknown()
     {
         string tempFile = Path.Combine(Path.GetTempPath(), "wh-chars-" + Guid.NewGuid().ToString("N") + ".lua");
         try
@@ -85,12 +86,58 @@ public sealed class SavedFileReaderTests
             CharacterRecord dan = Assert.Single(result.Snapshot.Characters, c => c.Name == "dan oakhollow");
             Assert.True(dan.ListMe);
             Assert.False(dan.WasDriver);
-            Assert.Equal("US-PvP", dan.RealmType);
+            Assert.Equal(AccountSnapshot.UnknownRealmType, dan.RealmType);
 
             CharacterRecord tia = Assert.Single(result.Snapshot.Characters, c => c.Name == "tia stonepath");
             Assert.True(tia.ListMe);
             Assert.True(tia.WasDriver);
-            Assert.Equal("US-PvP", tia.RealmType);
+            Assert.Equal(AccountSnapshot.UnknownRealmType, tia.RealmType);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void NoOwnRuleset_NeverBorrowsTheAccountRuleset_CharactersAndSightings()
+    {
+        string tempFile = Path.Combine(Path.GetTempPath(), "wh-borrow-" + Guid.NewGuid().ToString("N") + ".lua");
+        try
+        {
+            // A PvP character logged in last, so the account-wide value says PvP.
+            File.WriteAllText(tempFile, """
+                WuberDB = {
+                  ["ruleset"] = "EU-PvP",
+                  ["chars"] = {
+                    ["Rita Roleplay"] = { ["drive"] = true },
+                    ["Pat Fighter"] = { ["drive"] = true, ["ruleset"] = "EU-PvP" },
+                  },
+                  ["seenDrivers"] = {
+                    ["untagged driver"] = { ["name"] = "Untagged Driver", ["at"] = 1000 },
+                    ["tagged driver"] = { ["name"] = "Tagged Driver", ["at"] = 1000, ["ruleset"] = "EU-RP" },
+                  },
+                }
+                """);
+
+            AccountSnapshot snap = SavedFileReader.ReadFile(tempFile, "ACC").Snapshot!;
+
+            Assert.Equal(AccountSnapshot.UnknownRealmType, snap.Characters.Single(c => c.Name == "Rita Roleplay").RealmType);
+            Assert.Equal("EU-PvP", snap.Characters.Single(c => c.Name == "Pat Fighter").RealmType);
+            Assert.Equal(AccountSnapshot.UnknownRealmType, snap.Sightings.Single(s => s.Name == "Untagged Driver").RealmType);
+            Assert.Equal("EU-RP", snap.Sightings.Single(s => s.Name == "Tagged Driver").RealmType);
+
+            // An untagged sighting is not uploaded, even when that name is on the PvP list.
+            var held = new Dictionary<(string Realm, string Faction), RealmList>
+            {
+                [("EU-PvP", "H")] = new RealmList(1, 1765093320, "EU-PvP", "H", [new ListEntry("Untagged Driver", "d", 900, 1)])
+            };
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            // A choice saved by an older version under the borrowed realm type is no longer sent.
+            settings.Characters.Add(new CharacterChoice { Name = "Rita Roleplay", Realm = "EU-PvP", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            SendPayload payload = PayloadBuilder.Build(snap, settings, held);
+            Assert.Empty(payload.Seen);
+            Assert.Empty(payload.Chars);
         }
         finally
         {
