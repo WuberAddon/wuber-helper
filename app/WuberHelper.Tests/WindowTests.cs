@@ -116,6 +116,62 @@ public sealed class WindowTests
         });
     }
 
+    private static IEnumerable<Control> AllControls(Control root) =>
+        root.Controls.Cast<Control>().SelectMany(c => AllControls(c).Prepend(c));
+
+    private static FakeEngine CreateUnknownRealmEngine(HelperSettings settings)
+    {
+        var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+        var snap = new AccountSnapshot("ACC1", "EU-PvP", [
+            new CharacterRecord("Rita Roleplay", AccountSnapshot.UnknownRealmType, true, true)
+        ], Array.Empty<DriverSighting>());
+        return new FakeEngine(settings, game, [snap]);
+    }
+
+    [Fact]
+    public void FirstRun_UnknownRealmType_SaysSoAndIsNotOffered()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateUnknownRealmEngine(new HelperSettings { Install = new string('a', 32) });
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+
+            CheckBox box = form.GetCharacterCheckBox("Rita Roleplay")!;
+            Assert.False(box.Enabled);
+            Assert.False(box.Checked);
+            Assert.Contains(AllControls(form), c => c.Text == "Unknown realm type");
+
+            form.joinButton.PerformClick();
+            Application.DoEvents();
+            Assert.Empty(engine.Settings.Characters);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ChoiceSavedUnderBorrowedRealmType_ShowsUnknownAndCanOnlyBeUnticked()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            settings.Characters.Add(new CharacterChoice { Name = "Rita Roleplay", Realm = "EU-PvP", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            FakeEngine engine = CreateUnknownRealmEngine(settings);
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+
+            Assert.Contains(AllControls(form), c => c.Text == "Unknown realm type");
+            Assert.DoesNotContain(AllControls(form), c => c.Text == "EU-PvP");
+            CheckBox box = form.GetCharacterCheckBox("Rita Roleplay")!;
+            Assert.True(box.Enabled);
+
+            box.Checked = false;
+            Application.DoEvents();
+            Assert.False(settings.Characters[0].Ticked);
+            Assert.True(settings.Characters[0].PendingOff);
+            Assert.False(form.GetCharacterCheckBox("Rita Roleplay")!.Enabled);
+        });
+    }
+
     [Fact]
     public void MainWindow_PauseTogglesEngineAndButtonText()
     {
@@ -1329,12 +1385,12 @@ public sealed class WindowTests
     }
 
     [Fact]
-    public void AppManifest_VersionIs1050()
+    public void AppManifest_VersionIs1060()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         string manifestPath = Path.Combine(repoRoot, "WuberHelper", "app.manifest");
         string xml = File.ReadAllText(manifestPath);
-        Assert.Contains("version=\"1.0.5.0\"", xml, StringComparison.Ordinal);
+        Assert.Contains("version=\"1.0.6.0\"", xml, StringComparison.Ordinal);
     }
 
     [Fact]

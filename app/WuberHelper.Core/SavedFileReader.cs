@@ -92,9 +92,10 @@ public static class SavedFileReader
                 bool wasDriver = entry.TryGetValue("drive", out object? driveObj) && driveObj is bool d && d;
                 bool isCrew = (entry.TryGetValue("captain", out object? capObj) && capObj is string cap && !string.IsNullOrWhiteSpace(cap))
                     || crewNames.Contains(name);
+                // Only the character's own value: WuberDB.ruleset belongs to whichever character logged in last.
                 string realmType = entry.TryGetValue("ruleset", out object? crsObj) && crsObj is string crs && !string.IsNullOrWhiteSpace(crs)
                     ? crs.Trim()
-                    : accountRuleset ?? AccountSnapshot.UnknownRealmType;
+                    : AccountSnapshot.UnknownRealmType;
 
                 characters.Add(new CharacterRecord(name, realmType, listMe, wasDriver, isCrew));
             }
@@ -114,7 +115,7 @@ public static class SavedFileReader
 
                 string realmType = entry.TryGetValue("ruleset", out object? drsObj) && drsObj is string drs && !string.IsNullOrWhiteSpace(drs)
                     ? drs.Trim()
-                    : accountRuleset ?? AccountSnapshot.UnknownRealmType;
+                    : AccountSnapshot.UnknownRealmType;
                 bool unlisted = entry.TryGetValue("unlisted", out object? unlObj) && unlObj is bool u && u;
 
                 sightings.Add(new DriverSighting(name, (long)atNum, realmType, unlisted));
