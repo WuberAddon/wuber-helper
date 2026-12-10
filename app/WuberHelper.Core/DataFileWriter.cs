@@ -95,7 +95,7 @@ public static partial class DataFileWriter
         return (result, fetchedAt);
     }
 
-    public static void Write(string gameClientFolder, int? interfaceVersion, IReadOnlyDictionary<(string Realm, string Faction), RealmList> lists, IEnumerable<(string Realm, string Faction)> allowedTargets, Action<string>? beforeSwap = null, long? checkedUnixSeconds = null)
+    public static void Write(string gameClientFolder, int? interfaceVersion, IReadOnlyDictionary<(string Realm, string Faction), RealmList> lists, IEnumerable<(string Realm, string Faction)> allowedTargets, Action<string>? beforeSwap = null, long? checkedUnixSeconds = null, string? helperVersion = null)
     {
         if (string.IsNullOrWhiteSpace(gameClientFolder)) return;
         string addonDir = Path.Combine(gameClientFolder, "Interface", "AddOns", "WuberHelper");
@@ -126,8 +126,10 @@ public static partial class DataFileWriter
         }
 
         long checkedTs = checkedUnixSeconds ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // Only digits and dots go into the Lua file.
+        string helper = helperVersion is not null && helperVersion.All(c => char.IsAsciiDigit(c) || c == '.') ? $" helper = \"{helperVersion}\"," : string.Empty;
         string dataPath = Path.Combine(addonDir, "Data.lua"), newPath = dataPath + ".new";
-        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},\n{sb}}}\n", utf8);
+        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}\n{sb}}}\n", utf8);
         beforeSwap?.Invoke(newPath);
         if (File.Exists(dataPath))
         {

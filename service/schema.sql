@@ -42,3 +42,12 @@ CREATE TABLE IF NOT EXISTS lists (
   ver INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (realm, faction)
 );
+
+-- Uploads per day and Helper version. No install numbers, addresses or names.
+CREATE TABLE IF NOT EXISTS helper_versions (
+  day INTEGER NOT NULL,
+  version TEXT NOT NULL,
+  sends INTEGER NOT NULL DEFAULT 0,
+  dropped INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, version)
+);

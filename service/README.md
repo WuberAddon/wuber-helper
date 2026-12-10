@@ -9,12 +9,24 @@ This Cloudflare Worker stores and serves the sixteen Wuber Helper character list
 
 ## What is stored
 
-The D1 database has four tables:
+The D1 database has five tables:
 
 - **`names`**: character name, realm type, faction, role (`d` driver, `c` clicker, `r` rider), last heard open timestamp, place number, last confirmed UTC day, and a salted SHA-256 hash of the install ID that added it.
 - **`removed`**: characters taken off via the website (`why = site`, recording the salted hash of the install that added them) or struck by an administrator (`why = strike`), per realm type.
 - **`installs`**: daily send and sighting counts per salted install hash, used only for daily rate limits and cleared after the day ends.
 - **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 16 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`.
+
+- **`helper_versions`**: how many uploads arrived each day from each Helper version (`none` when it sent no version), and how many of those were not stored. No install numbers, addresses or names.
+
+## Helper versions
+
+- The app sends its version in the `X-Wuber-Helper` header.
+- `GET /v1/helper/latest` answers `{"latest":"x.y.z","url":"..."}` from the `HELPER_LATEST` and `HELPER_URL` vars in `wrangler.toml`.
+- When `HELPER_MIN_VERSION` is set, an upload from an older Helper, or one sending no version, is answered `200` but not stored. Removals are still applied, and list downloads work for every version. Helpers up to 1.0.6 send no version.
+- To read the daily counts (`day` is days since 1 January 1970, UTC):
+  ```sh
+  npx wrangler d1 execute wuber-helper --remote --command "SELECT day, version, sends, dropped FROM helper_versions ORDER BY day DESC, version"
+  ```
 
 ## What is never stored
 

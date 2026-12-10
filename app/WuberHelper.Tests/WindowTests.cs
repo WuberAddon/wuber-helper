@@ -75,6 +75,33 @@ public sealed class WindowTests
     }
 
     [Fact]
+    public void MainWindow_UpdateLine_HiddenUntilGiven_OpensPageAndDismisses()
+    {
+        RunSta(() =>
+        {
+            var opened = new List<string>();
+            int dismissed = 0;
+            using var form = new MainWindow(CreateFirstRunEngine(), new FakeStartupRegistry(), openUrl: opened.Add);
+            ShowOffScreen(form);
+            Assert.False(form.updateRow.Visible);
+
+            form.ShowUpdate(new HelperRelease("9.0.0", "https://wuber.io/helper/"), () => dismissed++);
+            Application.DoEvents();
+            Assert.True(form.updateRow.Visible);
+            Assert.Equal("Wuber Helper 9.0.0 is out:", form.updateLabel.Text);
+            Assert.Equal("Get it", form.getUpdateButton.Text);
+
+            form.getUpdateButton.PerformClick();
+            Assert.Equal(["https://wuber.io/helper/"], opened);
+
+            form.dismissUpdateButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal(1, dismissed);
+            Assert.False(form.updateRow.Visible);
+        });
+    }
+
+    [Fact]
     public void FirstRun_JoinNotPressedSendsNothing_PressedSendsOnce()
     {
         RunSta(() =>

@@ -56,7 +56,7 @@ internal static class Program
         {
             [("EU-PvE", "H")] = sampleList
         };
-        DataFileWriter.Write(info.ClientFolder, info.InterfaceVersion, lists, [("EU-PvE", "H")]);
+        DataFileWriter.Write(info.ClientFolder, info.InterfaceVersion, lists, [("EU-PvE", "H")], helperVersion: GetDisplayVersion());
         string dataPath = Path.Combine(info.ClientFolder, "Interface", "AddOns", "WuberHelper", "Data.lua");
         Console.WriteLine($"Wrote {dataPath} (snapshots read: {parsedSnapshots})");
         return 0;

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace WuberHelper.Core;
 
@@ -14,18 +15,42 @@ public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? E
 
 public sealed class ListClient : IDisposable
 {
+    public const string VersionHeader = "X-Wuber-Helper";
     private readonly HttpClient _http;
     private readonly ServiceEndpoints _endpoints;
     private readonly bool _ownsClient;
 
-    public ListClient(HttpClient httpClient, ServiceEndpoints? endpoints = null)
+    /// <summary>This Helper's version, sent with every service request.</summary>
+    public string? HelperVersion { get; }
+
+    public ListClient(HttpClient httpClient, ServiceEndpoints? endpoints = null, string? helperVersion = null)
     {
+        HelperVersion = helperVersion;
+        if (!string.IsNullOrWhiteSpace(helperVersion)) httpClient.DefaultRequestHeaders.TryAddWithoutValidation(VersionHeader, helperVersion);
         _http = httpClient;
         _http.Timeout = TimeSpan.FromSeconds(15);
         _endpoints = endpoints ?? ServiceEndpoints.BuiltIn;
     }
 
-    public ListClient(HttpMessageHandler handler, ServiceEndpoints? endpoints = null) : this(new HttpClient(handler), endpoints) => _ownsClient = true;
+    public ListClient(HttpMessageHandler handler, ServiceEndpoints? endpoints = null, string? helperVersion = null) : this(new HttpClient(handler), endpoints, helperVersion) => _ownsClient = true;
+
+    /// <summary>The newest released Helper according to the service, or null on any error.</summary>
+    public async Task<HelperRelease?> FetchLatestAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using HttpResponseMessage res = await _http.GetAsync($"{_endpoints.Service.TrimEnd('/')}/v1/helper/latest", ct);
+            if (!res.IsSuccessStatusCode) return null;
+            using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (!root.TryGetProperty("latest", out JsonElement lEl) || lEl.ValueKind != JsonValueKind.String) return null;
+            if (!root.TryGetProperty("url", out JsonElement uEl) || uEl.ValueKind != JsonValueKind.String) return null;
+            string latest = lEl.GetString()!, url = uEl.GetString()!;
+            return Regex.IsMatch(latest, @"^[0-9]{1,3}(\.[0-9]{1,3}){2}$") && HelperSettings.IsAllowedWuberUrl(url) ? new HelperRelease(latest, url) : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { return null; }
+    }
 
     public static RealmList? ParseAndValidateList(string json, string expectedRealm, string expectedFaction)
     {

@@ -182,7 +182,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             {
                 try
                 {
-                    DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds());
+                    DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds(), helperVersion: client.HelperVersion);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {

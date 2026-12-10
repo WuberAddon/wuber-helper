@@ -23,6 +23,12 @@ public sealed class MainWindow : ThemedForm
     private readonly Label _sentLabel = new() { Name = "sentSummaryLabel", AutoSize = true, Font = WuberTheme.UiFont, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 8), Anchor = AnchorStyles.Left };
 
     internal bool AllowClose;
+    private HelperRelease? _update;
+    private Action? _dismissUpdate;
+    internal TableLayoutPanel updateRow { get; } = new() { Name = "updateRow", AutoSize = true, ColumnCount = 3, Margin = new Padding(0, 0, 0, 12), Visible = false };
+    internal Label updateLabel { get; } = new() { Name = "updateLabel", AutoSize = true, ForeColor = WuberTheme.Gold, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 10, 0) };
+    internal Button getUpdateButton { get; } = new() { Name = "getUpdateButton", Text = "Get it", Margin = new Padding(0, 0, 8, 0) };
+    internal Button dismissUpdateButton { get; } = new() { Name = "dismissUpdateButton", Text = "Not now", Margin = new Padding(0) };
     public Button pauseButton { get; } = new() { Name = "pauseButton", Text = "Pause", Margin = new Padding(0, 0, 8, 0) };
     public Button forgetButton { get; } = new() { Name = "forgetButton", Text = "Take all my names off", Margin = new Padding(0, 0, 8, 0) };
     public Button websiteButton { get; } = new() { Name = "websiteButton", Text = "Open the website", Margin = new Padding(0) };
@@ -50,6 +56,17 @@ public sealed class MainWindow : ThemedForm
         WuberTheme.StyleGhostButton(forgetButton, 34);
         WuberTheme.StyleGhostButton(seeSentButton, 34);
         WuberTheme.StyleGoldButton(websiteButton, 34);
+        WuberTheme.StyleGoldButton(getUpdateButton, 34);
+        WuberTheme.StyleGhostButton(dismissUpdateButton, 34);
+        getUpdateButton.Click += (_, _) => { if (_update is not null) _openUrl(_update.Url); };
+        dismissUpdateButton.Click += (_, _) =>
+        {
+            _dismissUpdate?.Invoke();
+            ShowUpdate(null, null);
+        };
+        updateRow.Controls.Add(updateLabel, 0, 0);
+        updateRow.Controls.Add(getUpdateButton, 1, 0);
+        updateRow.Controls.Add(dismissUpdateButton, 2, 0);
 
         startWithWindowsCheckBox.Checked = _startup.IsEnabled();
         startWithWindowsCheckBox.CheckedChanged += (_, _) =>
@@ -136,13 +153,23 @@ public sealed class MainWindow : ThemedForm
         var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.Controls.Add(header, 0, 0);
-        root.Controls.Add(charsCard, 0, 1);
-        root.Controls.Add(meterCard, 0, 2);
-        root.Controls.Add(sentCard, 0, 3);
-        root.Controls.Add(bottomBar, 0, 4);
+        root.Controls.Add(updateRow, 0, 1);
+        root.Controls.Add(charsCard, 0, 2);
+        root.Controls.Add(meterCard, 0, 3);
+        root.Controls.Add(sentCard, 0, 4);
+        root.Controls.Add(bottomBar, 0, 5);
         SetContent(root);
         FormClosing += (_, e) => { if (!AllowClose) { e.Cancel = true; Hide(); } };
         RefreshView();
+    }
+
+    /// <summary>Shows the "a new version is out" line, or hides it when there is nothing newer.</summary>
+    internal void ShowUpdate(HelperRelease? release, Action? dismiss)
+    {
+        _update = release;
+        _dismissUpdate = dismiss;
+        updateLabel.Text = release is null ? string.Empty : $"Wuber Helper {release.Latest} is out:";
+        updateRow.Visible = release is not null;
     }
 
     internal void ApplyDpiScale(int dpi)

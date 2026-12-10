@@ -12,6 +12,7 @@ export function createFakeStore() {
   const installs = new Map();
   const lists = new Map();
   const writes = [];
+  const versions = new Map();
 
   function markDirty(realm, faction) {
     const key = pk(realm, faction);
@@ -324,6 +325,16 @@ export function createFakeStore() {
         if (row.day < today) installs.delete(k);
       }
       writes.push({ op: "dropOlderThan", cutoffDay, today });
+    },
+    async countVersion({ day, version, dropped }) {
+      const key = ik(version, day);
+      const cur = versions.get(key) || { day, version, sends: 0, dropped: 0 };
+      cur.sends += 1;
+      if (dropped) cur.dropped += 1;
+      versions.set(key, cur);
+    },
+    versionCounts() {
+      return [...versions.values()].sort((a, b) => a.day - b.day || (a.version < b.version ? -1 : 1));
     },
     getName(realm, faction, key) {
       return names.get(nk(realm, faction, key)) || null;
