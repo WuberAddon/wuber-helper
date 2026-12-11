@@ -200,7 +200,8 @@ internal sealed class DarkComboBox : ComboBox
         }
         int textH = TextRenderer.MeasureText("Ag", Font).Height;
         ItemHeight = Math.Max(20, textH + 4);
-        Width = Math.Max(minWidth, maxW + 34);
+        // The height is ours to state: a table lays the box out by the size set here, not by the height Windows gives it later.
+        Size = new Size(Math.Max(minWidth, maxW + 34), ItemHeight + 6);
     }
 
     protected override void OnFontChanged(EventArgs e)

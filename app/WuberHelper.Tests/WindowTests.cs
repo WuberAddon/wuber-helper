@@ -24,8 +24,15 @@ public sealed class WindowTests
         public Task<bool> RefreshAsync(CancellationToken ct = default) => Task.FromResult(true);
         public Task<ApiResponse> ForgetAsync(CancellationToken ct = default) { ForgetCount++; return Task.FromResult(new ApiResponse(true, 200, null)); }
         public void UpdateGameFolder(string? folder) { }
-        public IReadOnlyList<AccountSnapshot> ReadSnapshots() => snapshots;
-        public void SaveSettings() { }
+        public IReadOnlyList<AccountSnapshot> ReadSnapshots() => MutableSnapshots;
+        public int SaveCount { get; private set; }
+        public string? SettingsPath { get; set; }
+        public List<AccountSnapshot> MutableSnapshots { get; } = new(snapshots);
+        public void SaveSettings()
+        {
+            SaveCount++;
+            if (SettingsPath is not null) Settings.Save(SettingsPath);
+        }
     }
 
     private sealed class FakeStartupRegistry : IStartupRegistry
@@ -72,6 +79,15 @@ public sealed class WindowTests
             new CharacterRecord("Hidden Bob", "EU-PvE", false, true)
         ], Array.Empty<DriverSighting>());
         return new FakeEngine(settings, game, [snap]);
+    }
+
+    private static FakeEngine CreateEditEngine()
+    {
+        FakeEngine engine = CreateFirstRunEngine();
+        engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+        engine.Settings.Characters.Add(new CharacterChoice { Name = "Dan Oakhollow", Realm = "EU-PvE", Faction = "A", Role = "r", Ticked = false });
+        engine.Settings.Characters.Add(new CharacterChoice { Name = "Hidden Bob", Realm = "EU-PvE", Faction = "H", Role = "d", LastKnownListMe = false });
+        return engine;
     }
 
     [Fact]
@@ -900,6 +916,208 @@ public sealed class WindowTests
             Assert.Equal(2, promptCount);
             Assert.True(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
             Assert.Equal(1, engine.SyncCount);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_RoleAndSideBoxes_ShowSavedValues_WithSameChoicesAsFirstRun()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateEditEngine();
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            ComboBox side = form.GetCharacterSideComboBox("Mia Farwalker")!;
+            ComboBox role = form.GetCharacterRoleComboBox("Mia Farwalker")!;
+            Assert.Equal("DarkComboBox", side.GetType().Name);
+            Assert.Equal("DarkComboBox", role.GetType().Name);
+            Assert.Equal(["Horde", "Alliance"], side.Items.Cast<object>().Select(i => i.ToString()!).ToArray());
+            Assert.Equal(["Driver", "Rider", "Clicker"], role.Items.Cast<object>().Select(i => i.ToString()!).ToArray());
+            Assert.Equal(0, side.SelectedIndex);
+            Assert.Equal(0, role.SelectedIndex);
+            Assert.Equal(1, form.GetCharacterSideComboBox("Dan Oakhollow")!.SelectedIndex);
+            Assert.Equal(1, form.GetCharacterRoleComboBox("Dan Oakhollow")!.SelectedIndex);
+
+            using var first = new FirstRunWindow(CreateFirstRunEngine());
+            ShowOffScreen(first);
+            Assert.Equal(first.GetCharacterRoleComboBox("Mia Farwalker")!.Items.Cast<object>().Select(i => i.ToString()!).ToArray(),
+                role.Items.Cast<object>().Select(i => i.ToString()!).ToArray());
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ChangingRoleAndSide_IsSavedAtOnce_KeptAfterReload_AndSendsNothingItself()
+    {
+        RunSta(() =>
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "wuber-win-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                FakeEngine engine = CreateEditEngine();
+                engine.Settings.Characters.Single(c => c.Name == "Dan Oakhollow").Ticked = true;
+                engine.SettingsPath = Path.Combine(dir, "settings.json");
+                using var form = new MainWindow(engine, new FakeStartupRegistry());
+                ShowOffScreen(form);
+                Application.DoEvents();
+                int savesBefore = engine.SaveCount;
+
+                form.GetCharacterRoleComboBox("Dan Oakhollow")!.SelectedIndex = 0; // Driver
+                Application.DoEvents();
+                Assert.Equal(savesBefore + 1, engine.SaveCount);
+                form.GetCharacterSideComboBox("Dan Oakhollow")!.SelectedIndex = 0; // Horde
+                Application.DoEvents();
+                Assert.Equal(savesBefore + 2, engine.SaveCount);
+
+                HelperSettings reloaded = HelperSettings.Load(engine.SettingsPath);
+                CharacterChoice dan = reloaded.Characters.Single(c => c.Name == "Dan Oakhollow");
+                Assert.Equal(("d", "H"), (dan.Role, dan.Faction));
+                // The window shows what was chosen after it redraws.
+                Assert.Equal(0, form.GetCharacterRoleComboBox("Dan Oakhollow")!.SelectedIndex);
+                Assert.Equal(0, form.GetCharacterSideComboBox("Dan Oakhollow")!.SelectedIndex);
+                // The change waits for the next normal sync: no extra send now.
+                Assert.Equal(0, engine.SyncCount);
+
+                SendPayload payload = PayloadBuilder.Build(engine.ReadSnapshots(), reloaded, new Dictionary<(string Realm, string Faction), RealmList>());
+                Assert.Contains(payload.Chars, c => c.Name == "Dan Oakhollow" && c.Role == "d" && c.Faction == "H");
+            }
+            finally { Directory.Delete(dir, true); }
+        });
+    }
+
+    [Fact]
+    public void MainWindow_SideChangeOfListedCharacter_ShowsWaitingToSend_AndKeepsOldSideToRemove()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateEditEngine();
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+            Assert.Equal("On the list", form.GetCharacterStatusText("Mia Farwalker"));
+
+            form.GetCharacterSideComboBox("Mia Farwalker")!.SelectedIndex = 1; // Alliance
+            Application.DoEvents();
+
+            CharacterChoice mia = engine.Settings.Characters.Single(c => c.Name == "Mia Farwalker");
+            Assert.Equal("A", mia.Faction);
+            Assert.Equal("H", mia.PreviousFaction);
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Mia Farwalker"));
+            Assert.Equal(1, form.GetCharacterSideComboBox("Mia Farwalker")!.SelectedIndex);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_RoleAndSideBoxes_DisabledWhenCharacterCannotBeListed()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateEditEngine();
+            // "List me" is off in the game for this one; and one is saved under a realm type the game file no longer gives.
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Lost Soul", Realm = "EU-PvE", Faction = "H", Role = "r", Ticked = false });
+            engine.MutableSnapshots.Add(new AccountSnapshot("ACC2", AccountSnapshot.UnknownRealmType,
+                [new CharacterRecord("Lost Soul", AccountSnapshot.UnknownRealmType, true, false)], Array.Empty<DriverSighting>()));
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.True(form.GetCharacterSideComboBox("Mia Farwalker")!.Enabled);
+            Assert.True(form.GetCharacterRoleComboBox("Mia Farwalker")!.Enabled);
+            Assert.False(form.GetCharacterSideComboBox("Hidden Bob")!.Enabled);
+            Assert.False(form.GetCharacterRoleComboBox("Hidden Bob")!.Enabled);
+            Assert.False(form.GetCharacterCheckBox("Lost Soul")!.Enabled);
+            Assert.False(form.GetCharacterSideComboBox("Lost Soul")!.Enabled);
+            Assert.False(form.GetCharacterRoleComboBox("Lost Soul")!.Enabled);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_RealmTypeStaysALabel()
+    {
+        RunSta(() =>
+        {
+            using var form = new MainWindow(CreateEditEngine(), new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+            // Two boxes per character (side and role), none for the realm type.
+            Assert.Equal(6, GetAllControls(form).OfType<ComboBox>().Count());
+            Assert.DoesNotContain(GetAllControls(form).OfType<ComboBox>(), c => c.Items.Cast<object>().Any(i => i.ToString()!.StartsWith("EU-", StringComparison.Ordinal)));
+            Assert.Contains(GetAllControls(form), c => c is TagLabel && c.Text == "EU-PvE");
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ClickerConfirm_PickingClickerRoleWhenTicked_BothAnswers_AndNoPromptWhenUnticked()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateEditEngine();
+            int promptCount = 0;
+            bool acceptNext = false;
+            using var form = new MainWindow(engine, new FakeStartupRegistry(), showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                ShowOffScreen(dlg);
+                if (acceptNext) dlg.listAsClickerButton.PerformClick();
+                else dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            // Unticked: no prompt, the role is just saved.
+            form.GetCharacterRoleComboBox("Dan Oakhollow")!.SelectedIndex = 2;
+            Application.DoEvents();
+            Assert.Equal(0, promptCount);
+            Assert.Equal("c", engine.Settings.Characters.Single(c => c.Name == "Dan Oakhollow").Role);
+
+            // Ticked (Mia is a ticked driver): declining puts the old role back.
+            acceptNext = false;
+            form.GetCharacterRoleComboBox("Mia Farwalker")!.SelectedIndex = 2;
+            Application.DoEvents();
+            Assert.Equal(1, promptCount);
+            Assert.Equal("d", engine.Settings.Characters.Single(c => c.Name == "Mia Farwalker").Role);
+            Assert.Equal(0, form.GetCharacterRoleComboBox("Mia Farwalker")!.SelectedIndex);
+
+            acceptNext = true;
+            form.GetCharacterRoleComboBox("Mia Farwalker")!.SelectedIndex = 2;
+            Application.DoEvents();
+            Assert.Equal(2, promptCount);
+            Assert.Equal("c", engine.Settings.Characters.Single(c => c.Name == "Mia Farwalker").Role);
+            Assert.Equal(2, form.GetCharacterRoleComboBox("Mia Farwalker")!.SelectedIndex);
+            Assert.Equal(0, engine.SyncCount);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_TickingClickerStillAsks_AfterRoleWasChangedToClicker()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateEditEngine();
+            int promptCount = 0;
+            using var form = new MainWindow(engine, new FakeStartupRegistry(), showClickerConfirm: dlg =>
+            {
+                promptCount++;
+                ShowOffScreen(dlg);
+                dlg.cancelButton.PerformClick();
+                Application.DoEvents();
+                return dlg.Confirmed;
+            });
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            form.GetCharacterRoleComboBox("Dan Oakhollow")!.SelectedIndex = 2; // unticked: saved without a prompt
+            Application.DoEvents();
+            form.GetCharacterCheckBox("Dan Oakhollow")!.Checked = true;
+            Application.DoEvents();
+
+            Assert.Equal(1, promptCount);
+            Assert.False(form.GetCharacterCheckBox("Dan Oakhollow")!.Checked);
+            Assert.Equal(0, engine.SyncCount);
         });
     }
 
