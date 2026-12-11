@@ -5,6 +5,7 @@ import {
   MAX_COUNTER_ENTRIES,
   MAX_DAILY_NEW_NAMES,
   MAX_DAILY_WRITES,
+  MAX_FEEDBACK_PER_HOUR,
   MAX_NEW_NAMES_PER_ADDR_DAY,
   MAX_SEEN_PER_DAY,
   MAX_SEEN_PER_SEND,
@@ -12,6 +13,7 @@ import {
   MAX_SENDS_PER_DAY,
   MAX_TAKEOFF_PER_HOUR,
   checkCharEntry,
+  checkFeedback,
   checkInstall,
   checkName,
   checkOffEntry,
@@ -48,6 +50,24 @@ function jsonResponse(status, body, extraHeaders = {}) {
     status,
     headers: { "content-type": "application/json", ...extraHeaders },
   });
+}
+
+// Posts one message to the private Discord channel. The webhook address is a secret: never log it,
+// or an error that might quote it.
+async function forwardFeedback(fetcher, webhook, { ver, text }) {
+  try {
+    const res = await fetcher(webhook, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: `Feedback (Wuber ${ver})\n${text}`, allowed_mentions: { parse: [] } }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) return true;
+    console.error(`feedback forward failed: ${res.status}`);
+  } catch {
+    console.error("feedback forward failed");
+  }
+  return false;
 }
 
 function takeoffCorsHeaders() {
@@ -166,6 +186,8 @@ export function createHandler({
   now = () => Math.floor(Date.now() / 1000),
   takeoffCounters = new Map(),
   sendCounters = new Map(),
+  feedbackCounters = new Map(),
+  fetcher = (url, init) => fetch(url, init),
   maxDailyWrites = MAX_DAILY_WRITES,
   maxDailyNewNames = MAX_DAILY_NEW_NAMES,
   maxNewNamesPerAddrDay = MAX_NEW_NAMES_PER_ADDR_DAY,
@@ -272,6 +294,22 @@ export function createHandler({
       const installHash = await sha256Hex(salt, install);
       await store.forgetInstall(installHash);
       await listsChanged(ctx);
+      return jsonResponse(200, { ok: true });
+    }
+
+    if (path === "/v1/feedback") {
+      if (!salt || !env.FEEDBACK_WEBHOOK) return jsonResponse(503, { ok: false, why: "not_configured" });
+      const addrHash = await sha256Hex(salt, normalizeAddressKey(request.headers.get("cf-connecting-ip")));
+      if (!checkWindowLimit(feedbackCounters, addrHash, Math.floor(nowSec / 3600), MAX_FEEDBACK_PER_HOUR, maxCounterEntries)) {
+        return jsonResponse(429, { ok: false, why: "rate_limit" });
+      }
+      const parsed = await readJsonBody(request);
+      if (parsed.error) return jsonResponse(parsed.error, { ok: false, why: parsed.why });
+      const feedback = checkFeedback(parsed.data);
+      if (!feedback) return jsonResponse(400, { ok: false, why: "bad_body" });
+      if (!(await forwardFeedback(fetcher, env.FEEDBACK_WEBHOOK, feedback))) {
+        return jsonResponse(502, { ok: false, why: "forward_failed" });
+      }
       return jsonResponse(200, { ok: true });
     }
 

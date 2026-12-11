@@ -26,6 +26,8 @@ export const MAX_SEEN_FUTURE_SKEW_SEC = 600;
 export const SEEN_WINDOW_SEC = 30 * 86400;
 export const MAX_SEEN_PLACE = 100000;
 export const MAX_TAKEOFF_PER_HOUR = 20;
+export const MAX_FEEDBACK_PER_HOUR = 5;
+export const MAX_FEEDBACK_CHARS = 500;
 export const ALLOWED_TAKEOFF_ORIGIN = "https://wuber.io";
 
 const REALM_SET = new Set(REALMS);
@@ -33,6 +35,23 @@ const FACTION_SET = new Set(FACTIONS);
 const ROLE_SET = new Set(ROLES);
 const NAME_RE = /^[\p{L}][\p{L}'-]* [\p{L}][\p{L}'-]*$/u;
 const INSTALL_RE = /^[0-9a-f]{32}$/;
+const FEEDBACK_ID_RE = /^[0-9]{1,20}-[0-9]{1,20}$/;
+const FEEDBACK_VER_RE = /^(?=.{1,20}$)[0-9]+(\.[0-9]+)*$/;
+
+/**
+ * Validate a feedback body. Line breaks and tabs become spaces, other control characters are
+ * removed, and the text is cut to the cap. Returns { ver, text } or null.
+ */
+export function checkFeedback(d) {
+  if (d.v !== 1 || !checkInstall(d.install)) return null;
+  if (typeof d.id !== "string" || !FEEDBACK_ID_RE.test(d.id)) return null;
+  if (!Number.isInteger(d.at) || d.at < 0) return null;
+  if (typeof d.ver !== "string" || !FEEDBACK_VER_RE.test(d.ver)) return null;
+  if (typeof d.text !== "string") return null;
+  const clean = d.text.replace(/[\r\n\t]+/g, " ").replace(/\p{Cc}/gu, "").trim();
+  const text = Array.from(clean).slice(0, MAX_FEEDBACK_CHARS).join("");
+  return text ? { ver: d.ver, text } : null;
+}
 
 /** Validate a two-word character name (max 40 chars); return it or null. */
 export function checkName(v) {
