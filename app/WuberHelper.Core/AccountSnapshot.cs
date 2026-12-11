@@ -15,12 +15,32 @@ public sealed record CharacterRecord(string Name, string RealmType, bool ListMe,
 
 public sealed record DriverSighting(string Name, long At, string RealmType, bool Unlisted);
 
+/// <summary>A message the player typed in Wuber's "Send feedback" box.</summary>
+public sealed record FeedbackMessage(string Id, long At, string Ver, string Text);
+
+public static partial class FeedbackRules
+{
+    public const int MaxTextLength = 500, MaxRememberedIds = 50;
+
+    [GeneratedRegex(@"\A[0-9]{1,20}-[0-9]{1,20}\z")]
+    private static partial Regex IdPattern();
+
+    [GeneratedRegex(@"\A(?=.{1,20}\z)[0-9]+(\.[0-9]+)*\z")]
+    private static partial Regex VersionPattern();
+
+    public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
+    public static bool IsValidVersion(string? ver) => ver is not null && VersionPattern().IsMatch(ver);
+    public static bool IsValidText(string? text) => !string.IsNullOrWhiteSpace(text) && text.EnumerateRunes().Count() <= MaxTextLength;
+}
+
 public sealed record AccountSnapshot(
     string AccountName,
     string? AccountRuleset,
     IReadOnlyList<CharacterRecord> Characters,
-    IReadOnlyList<DriverSighting> Sightings)
+    IReadOnlyList<DriverSighting> Sightings,
+    IReadOnlyList<FeedbackMessage>? Feedback = null)
 {
+    public IReadOnlyList<FeedbackMessage> Feedback { get; init; } = Feedback ?? Array.Empty<FeedbackMessage>();
     public const string UnknownRealmType = "unknown";
 }
 

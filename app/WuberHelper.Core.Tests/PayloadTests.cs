@@ -282,4 +282,11 @@ public sealed class PayloadTests
         }
         return new string(buf);
     }
+
+    [Fact]
+    public void Feedback_SerializesExactlySixFields()
+    {
+        string json = PayloadBuilder.SerializeFeedback(new FeedbackPayload(1, "0123456789abcdef0123456789abcdef", "1765000000-123456", 1765000000, "2.6.4", "More portals"));
+        Assert.Equal("""{"v":1,"install":"0123456789abcdef0123456789abcdef","id":"1765000000-123456","at":1765000000,"ver":"2.6.4","text":"More portals"}""", json);
+    }
 }

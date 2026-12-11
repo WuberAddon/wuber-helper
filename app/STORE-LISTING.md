@@ -14,11 +14,12 @@ Wuber Helper is a lightweight, open-source Windows tray app for the Wuber World 
 ### What it reads and sends
 Wuber Helper reads `WTF/Account/<account>/SavedVariables/Wuber.lua` as plain text (never executed). It never sends your account folder name, file paths, gold, rides, notes, blocks, favourites, chat, or anything from any other addon.
 
-Only four things are sent:
+Only five things are sent:
 1. **Your ticked characters:** character name, realm type, faction, and role (`driver`, `rider`, or `clicker`).
 2. **Your unticked characters:** character name, realm type, and faction, only so the list can take them off.
 3. **Drivers your Wuber heard who are already on the list:** character name, realm type, faction, when they were heard open, and place.
 4. **A random install number** created once on your PC, used to tell installs apart, enforce daily limits, and remove everything your install added.
+5. **Feedback you send from inside the game:** only when you press **Send** in Wuber's **Send feedback** box. It carries your words, your Wuber version, when you wrote it, a message number and your install number. It goes after you log out or `/reload`, and is posted to a private Discord channel that only the maintainer reads. Nothing is sent while the Helper is paused.
 
 ### Public vs private data
 - **Public list files:** character name, role, when last heard open, and place, per realm type and faction.
@@ -31,8 +32,7 @@ Only four things are sent:
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 
 ## What's new in this version
-- Packaged release for Microsoft Store so Windows installs and updates cleanly without SmartScreen warnings.
-- Uses Windows startup task integration for the Start with Windows option.
+- Delivers the feedback you send from inside Wuber, so you never have to leave the game.
 
 ## Links
 - **Privacy policy URL:** https://wuber.io/privacy/helper/

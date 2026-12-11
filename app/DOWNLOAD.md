@@ -11,7 +11,7 @@ The Wuber Helper is a small open-source Windows tray app for the Wuber World of 
 
 ## What it reads, and what never leaves your PC
 
-The Helper reads `WTF/Account/<account>/SavedVariables/Wuber.lua` as plain text (never executed) and picks out only your character entries and sightings of drivers already on the list.
+The Helper reads `WTF/Account/<account>/SavedVariables/Wuber.lua` as plain text (never executed) and picks out only your character entries, sightings of drivers already on the list, and any feedback you typed in Wuber.
 
 It never sends your account folder name, file paths, gold, rides, notes, blocks, favourites, chat, or anything from any other addon.
 
@@ -21,6 +21,7 @@ It never sends your account folder name, file paths, gold, rides, notes, blocks,
 2. **Your unticked characters:** character name, realm type, and faction, only so the list can take them off.
 3. **Drivers your Wuber heard who are already on the list:** character name, realm type, faction, when they were heard open, and place.
 4. **A random install number** created once on your PC, used to tell installs apart, enforce daily limits, and remove everything your install added.
+5. **Feedback you send from inside the game:** only when you press **Send** in Wuber's **Send feedback** box. It carries your words, your Wuber version, when you wrote it, a message number and your install number. It goes after you log out or `/reload`, and is posted to a private Discord channel that only the maintainer reads. Nothing is sent while the Helper is paused.
 
 ## What anyone can see vs what the service keeps privately
 

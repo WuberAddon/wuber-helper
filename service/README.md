@@ -28,6 +28,10 @@ The D1 database has five tables:
   npx wrangler d1 execute wuber-helper --remote --command "SELECT day, version, sends, dropped FROM helper_versions ORDER BY day DESC, version"
   ```
 
+## Feedback
+
+A message a player sends from inside the game is forwarded to a private Discord channel through the webhook in the `FEEDBACK_WEBHOOK` Worker secret. Only the words and the Wuber version are forwarded, with mentions switched off. The service does not store or log it. Line breaks and tabs become spaces, other control characters are removed, and the text is cut to 500 characters. Limit: about 5 an hour per address, counted per server copy.
+
 ## What is never stored
 
 - Account folder names, file paths, gold, rides, notes, blocks, favourites, chat text, or data from any other addon.
@@ -63,5 +67,6 @@ The D1 database has five tables:
 - `GET /v1/list/<realm>/<faction>.json` — returns the JSON list for one of the 16 `(realm, faction)` pairs (`304` with no body when `If-None-Match` matches its `ETag`), or `404` for an unknown realm type or faction.
 - `POST /v1/send` — submits ticked characters, unticked (`off`) characters, and `seen` driver sightings.
 - `POST /v1/forget` — removes all names added by an install.
+- `POST /v1/feedback` — forwards one feedback message (`503` until `FEEDBACK_WEBHOOK` is set, `502` when Discord does not take it).
 - `POST /v1/takeoff` — website removal for both factions of a realm type.
 - `POST /v1/strike` — administrator strike or undo.

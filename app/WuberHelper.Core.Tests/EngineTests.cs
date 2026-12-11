@@ -626,4 +626,84 @@ public sealed class EngineTests
         }
         return new string(buf);
     }
+
+    private static readonly FeedbackMessage Idea = new("1765000000-123456", 1765000000, "2.6.4", "More portals");
+
+    private static Engine FeedbackEngine(HelperSettings settings, ListClient client, string temp) =>
+        new(settings, client, new SendLog(Path.Combine(temp, "sent.log")), Path.Combine(temp, "settings.json"), () => DateTimeOffset.UnixEpoch);
+
+    private static AccountSnapshot WithFeedback(params FeedbackMessage[] messages) => new("ACC", "EU-PvE", [], [], messages);
+
+    private static string DataLua(string game) => File.ReadAllText(Path.Combine(game, "Interface", "AddOns", "WuberHelper", "Data.lua"));
+
+    [Fact]
+    public async Task Feedback_SentOnceWithNoCharacterTicked_AndWrittenBack()
+    {
+        var (settings, _, temp, game) = CreateTestContext(paused: false);
+        try
+        {
+            settings.Characters.Clear();
+            var handler = new FakeHandler();
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            Engine engine = FeedbackEngine(settings, client, temp);
+
+            // The same message in two account files goes once.
+            await engine.SyncAsync([WithFeedback(Idea), WithFeedback(Idea)], game, 16001);
+            await engine.SyncAsync([WithFeedback(Idea)], game, 16001);
+
+            var sent = Assert.Single(handler.Requests, r => r.Path == "/v1/feedback");
+            Assert.Contains("\"text\":\"More portals\"", sent.Body);
+            Assert.Contains("feedbackSent = \"1765000000-123456\",", DataLua(game));
+            Assert.Equal([Idea.Id], HelperSettings.Load(Path.Combine(temp, "settings.json")).SentFeedback);
+            Assert.Contains(new SendLog(Path.Combine(temp, "sent.log")).ReadLines(), l => l.Contains("More portals"));
+        }
+        finally { Directory.Delete(temp, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Feedback_NothingWhilePaused_AndAFailedSendIsTriedAgain()
+    {
+        var (settings, _, temp, game) = CreateTestContext(paused: true);
+        try
+        {
+            var handler = new FakeHandler();
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            Engine engine = FeedbackEngine(settings, client, temp);
+
+            await engine.SyncAsync([WithFeedback(Idea)], game, 16001);
+            Assert.Empty(handler.Requests);
+
+            settings.Paused = false;
+            handler.ThrowOnRequest = true;
+            await engine.SyncAsync([WithFeedback(Idea)], game, 16001);
+            Assert.Single(handler.Requests, r => r.Path == "/v1/feedback");
+            Assert.Empty(settings.SentFeedback);
+
+            handler.ThrowOnRequest = false;
+            await engine.SyncAsync([WithFeedback(Idea)], game, 16001);
+            Assert.Equal(2, handler.Requests.Count(r => r.Path == "/v1/feedback"));
+            Assert.Equal([Idea.Id], settings.SentFeedback);
+            Assert.Contains("feedbackSent = \"1765000000-123456\",", DataLua(game));
+        }
+        finally { Directory.Delete(temp, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Feedback_RemembersOnlyTheLastFiftyIds()
+    {
+        var (settings, _, temp, game) = CreateTestContext(paused: false);
+        try
+        {
+            var handler = new FakeHandler();
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            FeedbackMessage[] many = Enumerable.Range(1, 51).Select(i => new FeedbackMessage($"{i}-1", i, "2.6.4", "hi")).ToArray();
+
+            await FeedbackEngine(settings, client, temp).SyncAsync([WithFeedback(many)], game, 16001);
+
+            Assert.Equal(50, settings.SentFeedback.Count);
+            Assert.Equal("2-1", settings.SentFeedback[0]);
+            Assert.Equal("51-1", settings.SentFeedback[^1]);
+        }
+        finally { Directory.Delete(temp, recursive: true); }
+    }
 }

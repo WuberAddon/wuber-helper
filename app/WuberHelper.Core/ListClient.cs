@@ -103,6 +103,9 @@ public sealed class ListClient : IDisposable
     public Task<ApiResponse> SendAsync(string jsonBody, CancellationToken ct = default) =>
         PostJsonAsync($"{_endpoints.Service.TrimEnd('/')}/v1/send", jsonBody, ct);
 
+    public Task<ApiResponse> SendFeedbackAsync(string jsonBody, CancellationToken ct = default) =>
+        PostJsonAsync($"{_endpoints.Service.TrimEnd('/')}/v1/feedback", jsonBody, ct);
+
     public Task<ApiResponse> ForgetAsync(string installId, CancellationToken ct = default) =>
         PostJsonAsync($"{_endpoints.Service.TrimEnd('/')}/v1/forget", PayloadBuilder.SerializeForget(new ForgetPayload(1, installId)), ct);
 

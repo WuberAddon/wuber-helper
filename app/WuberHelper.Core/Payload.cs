@@ -17,6 +17,8 @@ public sealed record PayloadSeen([property: JsonPropertyName("name")] string Nam
 public sealed record SendPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("chars")] IReadOnlyList<PayloadChar> Chars, [property: JsonPropertyName("off")] IReadOnlyList<PayloadOff> Off, [property: JsonPropertyName("seen")] IReadOnlyList<PayloadSeen> Seen);
 public sealed record ForgetPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install);
 
+public sealed record FeedbackPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("id")] string Id, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("ver")] string Ver, [property: JsonPropertyName("text")] string Text);
+
 public static class PayloadBuilder
 {
     public const int MaxChars = 50, MaxSeen = 200, MaxPayloadBytes = 16 * 1024;
@@ -135,4 +137,6 @@ public static class PayloadBuilder
     public static string Serialize(SendPayload payload) => FitAndSerialize(payload).Json;
 
     public static string SerializeForget(ForgetPayload payload) => JsonSerializer.Serialize(payload);
+
+    public static string SerializeFeedback(FeedbackPayload payload) => JsonSerializer.Serialize(payload);
 }

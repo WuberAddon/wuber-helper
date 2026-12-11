@@ -45,6 +45,8 @@ public sealed class HelperSettings
     public string? DismissedUpdate { get; set; }
     public string? NotifiedUpdate { get; set; }
     public List<CharacterChoice> Characters { get; set; } = new();
+    /// <summary>Ids of the feedback messages already sent, newest last, so none is sent twice.</summary>
+    public List<string> SentFeedback { get; set; } = new();
     [JsonIgnore]
     public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "settings.json");
@@ -64,6 +66,7 @@ public sealed class HelperSettings
             }
         }
         s ??= new HelperSettings();
+        s.SentFeedback ??= new();
         if (s.Install.Length != 32 || !s.Install.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
         {
             s.Install = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
@@ -71,6 +74,9 @@ public sealed class HelperSettings
         }
         return s;
     }
+
+    // A new list each time, so a save running on another thread never sees it change.
+    public void RememberSentFeedback(string id) => SentFeedback = SentFeedback.Append(id).TakeLast(FeedbackRules.MaxRememberedIds).ToList();
 
     public void Save(string? path = null)
     {
