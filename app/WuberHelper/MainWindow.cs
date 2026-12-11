@@ -219,7 +219,7 @@ public sealed class MainWindow : ThemedForm
         _gameLabel.Text = g.Found ? $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ") : "Game folder not found.";
 
         var listMeMap = new Dictionary<(string Name, string Realm), bool>();
-        foreach (CharacterRecord rec in _engine.ReadSnapshots().SelectMany(s => s.Characters))
+        foreach (CharacterRecord rec in CharacterMerge.Merge(_engine.ReadSnapshots()))
         {
             var key = (rec.Name.ToLowerInvariant(), rec.RealmType);
             listMeMap[key] = listMeMap.TryGetValue(key, out bool prev) ? prev && rec.ListMe : rec.ListMe;
@@ -247,8 +247,10 @@ public sealed class MainWindow : ThemedForm
             }, c, 0);
         }
 
+        // A character saved twice by an older version (account folders that were junctions) still shows once.
+        List<CharacterChoice> shownChars = CharacterMerge.DistinctChoices(_engine.Settings.Characters);
         int statusWidth = TextRenderer.MeasureText("Not on the list", WuberTheme.EyebrowFont).Width + 16;
-        foreach (CharacterChoice c in _engine.Settings.Characters)
+        foreach (CharacterChoice c in shownChars)
         {
             bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
             string s = GetCharacterStatus(c, listMe);
@@ -257,7 +259,7 @@ public sealed class MainWindow : ThemedForm
         }
 
         int row = 1;
-        foreach (CharacterChoice c in _engine.Settings.Characters)
+        foreach (CharacterChoice c in shownChars)
         {
             bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
             // Saved under a realm type the game file does not give this character: it can be unticked, not joined.

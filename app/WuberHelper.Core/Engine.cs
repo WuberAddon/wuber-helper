@@ -46,12 +46,19 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     private async Task<bool> SyncListAsync(List<AccountSnapshot> snapList, string? gameClientFolder, int? interfaceVersion, CancellationToken ct)
     {
         var listMeByChar = new Dictionary<(string Name, string Realm), bool>();
-        foreach (CharacterRecord r in snapList.SelectMany(s => s.Characters))
+        foreach (CharacterRecord r in CharacterMerge.Merge(snapList))
         {
             var key = (r.Name.ToLowerInvariant(), r.RealmType);
             listMeByChar[key] = listMeByChar.TryGetValue(key, out bool prev) ? prev && r.ListMe : r.ListMe;
         }
         bool settingsChanged = false;
+        // Older versions saved one entry per junctioned account folder; keep each character once.
+        List<CharacterChoice> distinct = CharacterMerge.DistinctChoices(settings.Characters);
+        if (distinct.Count != settings.Characters.Count)
+        {
+            settings.Characters = distinct;
+            settingsChanged = true;
+        }
         foreach (CharacterChoice ch in settings.Characters)
         {
             if (listMeByChar.TryGetValue((ch.Name.ToLowerInvariant(), ch.Realm), out bool listMe) && ch.LastKnownListMe != listMe)

@@ -106,7 +106,7 @@ public sealed class FirstRunWindow : ThemedForm
         }
 
         int rowIdx = 1;
-        foreach (CharacterRecord ch in _engine.ReadSnapshots().SelectMany(s => s.Characters))
+        foreach (CharacterRecord ch in CharacterMerge.Merge(_engine.ReadSnapshots()))
         {
             bool supportedRealm = ListRules.IsValidRealmType(ch.RealmType);
             var cb = new DarkCheckBox
