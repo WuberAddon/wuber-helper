@@ -122,7 +122,21 @@ public static class SavedFileReader
             }
         }
 
-        return new AccountSnapshot(accountName, accountRuleset, characters, sightings);
+        List<FeedbackMessage> feedback = new();
+        if (db.TryGetValue("feedback", out object? fbObj) && fbObj is Dictionary<string, object?> fbDict)
+        {
+            foreach (object? val in fbDict.Values)
+            {
+                if (val is not Dictionary<string, object?> entry) continue;
+                if (!entry.TryGetValue("id", out object? idObj) || idObj is not string id || !FeedbackRules.IsValidId(id)) continue;
+                if (!entry.TryGetValue("at", out object? atObj) || atObj is not double atNum || !double.IsFinite(atNum) || atNum < 0) continue;
+                if (!entry.TryGetValue("ver", out object? verObj) || verObj is not string ver || !FeedbackRules.IsValidVersion(ver)) continue;
+                if (!entry.TryGetValue("text", out object? textObj) || textObj is not string text || !FeedbackRules.IsValidText(text)) continue;
+                feedback.Add(new FeedbackMessage(id, (long)atNum, ver, text));
+            }
+        }
+
+        return new AccountSnapshot(accountName, accountRuleset, characters, sightings, feedback);
     }
 
     private sealed class LuaParseException(string message) : Exception(message);
@@ -354,7 +368,7 @@ public static class SavedFileReader
                 if (!hasKey) key = (nextIndex++).ToString(CultureInfo.InvariantCulture);
 
                 Skip();
-                bool keepChild = keep && (!isWuberDbRoot || key is "ruleset" or "chars" or "seenDrivers");
+                bool keepChild = keep && (!isWuberDbRoot || key is "ruleset" or "chars" or "seenDrivers" or "feedback");
                 object? val = ReadValue(depth + 1, keepChild, isWuberDbRoot: false);
                 if (keepChild && key is not null && val is not null) dict![key] = val;
 

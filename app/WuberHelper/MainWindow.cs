@@ -362,6 +362,7 @@ public sealed class MainWindow : ThemedForm
         try
         {
             using JsonDocument doc = JsonDocument.Parse(parts[2]);
+            if (doc.RootElement.TryGetProperty("text", out _)) return $"Last sent at {dt.LocalDateTime:HH:mm}: your feedback";
             int chars = doc.RootElement.TryGetProperty("chars", out var ce) && ce.ValueKind == JsonValueKind.Array ? ce.GetArrayLength() : 0;
             int seen = doc.RootElement.TryGetProperty("seen", out var se) && se.ValueKind == JsonValueKind.Array ? se.GetArrayLength() : 0;
             string seenLabel = seen == 1 ? "driver you heard who is on the list" : "drivers you heard who are on the list";

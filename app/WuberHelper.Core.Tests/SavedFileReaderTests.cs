@@ -301,4 +301,37 @@ public sealed class SavedFileReaderTests
             if (File.Exists(tempFile)) File.Delete(tempFile);
         }
     }
+
+    [Fact]
+    public void Feedback_KeepsWellFormedEntriesOnly()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "wuber-fb-" + Guid.NewGuid().ToString("N") + ".lua");
+        string longest = new('x', 500), tooLong = new('x', 501);
+        File.WriteAllText(path, $$"""
+            WuberDB = {
+                ["feedback"] = {
+                    { ["id"] = "1765000000-123456", ["at"] = 1765000000, ["ver"] = "2.6.4", ["text"] = "More portals\nplease" },
+                    { ["id"] = "1765000001-123456", ["at"] = 1765000001, ["ver"] = "2.6.4", ["text"] = "{{longest}}" },
+                    { ["id"] = "1765000002-123456", ["at"] = 1765000002, ["ver"] = "2.6.4", ["text"] = "{{tooLong}}" },
+                    { ["id"] = "1765000003-123456", ["at"] = 1765000003, ["ver"] = "2.6.4", ["text"] = "" },
+                    { ["id"] = "1765000004", ["at"] = 1765000004, ["ver"] = "2.6.4", ["text"] = "no dash" },
+                    { ["id"] = "1-2-3", ["at"] = 1765000005, ["ver"] = "2.6.4", ["text"] = "two dashes" },
+                    { ["id"] = "1765000006-123456", ["at"] = 1765000006, ["ver"] = "2.6.4 beta", ["text"] = "bad version" },
+                    { ["id"] = "1765000007-123456", ["ver"] = "2.6.4", ["text"] = "no time" },
+                    "not a table",
+                },
+            }
+            """);
+        try
+        {
+            AccountSnapshot snap = SavedFileReader.ReadFile(path, "ACC").Snapshot!;
+            Assert.Equal(["1765000000-123456", "1765000001-123456"], snap.Feedback.Select(f => f.Id).Order());
+            Assert.Equal(new FeedbackMessage("1765000000-123456", 1765000000, "2.6.4", "More portals\nplease"), snap.Feedback.Single(f => f.At == 1765000000));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void Feedback_IsEmptyWhenTheFileHasNone() =>
+        Assert.Empty(SavedFileReader.ReadFile(FixturePath("ACCOUNT1"), "ACCOUNT1").Snapshot!.Feedback);
 }

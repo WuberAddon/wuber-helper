@@ -9,6 +9,8 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private (string Folder, DateTimeOffset At)? _lastWrite;
     private static readonly TimeSpan CheckedRewriteEvery = TimeSpan.FromMinutes(1);
+    // Two syncs can overlap; only one may send feedback at a time, so no message goes twice.
+    private readonly SemaphoreSlim _feedbackGate = new(1, 1);
 
     public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => _heldLists;
     public DateTimeOffset? LastFetchedAt { get; private set; }
@@ -36,6 +38,13 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     {
         if (settings.Paused) return false;
         List<AccountSnapshot> snapList = snapshots.ToList();
+        bool ok = await SyncListAsync(snapList, gameClientFolder, interfaceVersion, ct);
+        await SendFeedbackAsync(snapList, gameClientFolder, interfaceVersion, ct);
+        return ok;
+    }
+
+    private async Task<bool> SyncListAsync(List<AccountSnapshot> snapList, string? gameClientFolder, int? interfaceVersion, CancellationToken ct)
+    {
         var listMeByChar = new Dictionary<(string Name, string Realm), bool>();
         foreach (CharacterRecord r in snapList.SelectMany(s => s.Characters))
         {
@@ -146,6 +155,60 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         return res.Ok;
     }
 
+    private async Task SendFeedbackAsync(List<AccountSnapshot> snapList, string? gameClientFolder, int? interfaceVersion, CancellationToken ct)
+    {
+        List<FeedbackMessage> waiting = snapList.SelectMany(s => s.Feedback).DistinctBy(m => m.Id).OrderBy(m => m.At).ToList();
+        if (waiting.Count == 0) return;
+        await _feedbackGate.WaitAsync(ct);
+        try
+        {
+            bool tellAddon = false;
+            foreach (FeedbackMessage m in waiting)
+            {
+                if (settings.Paused) break;
+                // Already sent but still saved in the game: the addon has not read feedbackSent yet.
+                if (settings.SentFeedback.Contains(m.Id)) { tellAddon = true; continue; }
+                string json = PayloadBuilder.SerializeFeedback(new FeedbackPayload(1, settings.Install, m.Id, m.At, m.Ver, m.Text));
+                ApiResponse res = await client.SendFeedbackAsync(json, ct);
+                sendLog.Append(_clock(), res.StatusCode, json);
+                if (res.Ok)
+                {
+                    settings.RememberSentFeedback(m.Id);
+                    if (settingsPath is not null) settings.Save(settingsPath);
+                    tellAddon = true;
+                }
+                // A refused message must not hold up the others; anything else waits for the next sync.
+                else if (res.StatusCode != 400) break;
+            }
+            if (tellAddon) await WriteFeedbackSentAsync(gameClientFolder, interfaceVersion, ct);
+        }
+        finally { _feedbackGate.Release(); }
+    }
+
+    // A refresh only writes Data.lua when a character is listed, so the sent ids are written here from the held lists.
+    private async Task WriteFeedbackSentAsync(string? gameClientFolder, int? interfaceVersion, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(gameClientFolder)) return;
+        await _refreshGate.WaitAsync(ct);
+        try
+        {
+            if (_heldLists.Count == 0) LoadCachedLists(gameClientFolder);
+            List<(string Realm, string Faction)> targets = ListTargets();
+            if (targets.Count == 0) targets = _heldLists.Keys.ToList();
+            DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: (LastFetchedAt ?? _clock()).ToUnixTimeSeconds(), helperVersion: client.HelperVersion, feedbackSent: settings.SentFeedback);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The next fetch must bring the whole list again so it can be written then.
+            _etags.Clear();
+            _lastWrite = null;
+        }
+        finally { _refreshGate.Release(); }
+    }
+
+    private List<(string Realm, string Faction)> ListTargets() =>
+        settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
+
     public async Task<bool> RefreshAsync(string? gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
         if (settings.Paused || string.IsNullOrEmpty(gameClientFolder)) return false;
@@ -156,7 +219,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
 
     private async Task<bool> RefreshOneAtATimeAsync(string gameClientFolder, int? interfaceVersion, CancellationToken ct)
     {
-        var targets = settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
+        var targets = ListTargets();
         bool anyUpdated = false;
         bool anyNotModified = false;
         foreach ((string realm, string faction) in targets)
@@ -182,7 +245,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             {
                 try
                 {
-                    DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds(), helperVersion: client.HelperVersion);
+                    DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds(), helperVersion: client.HelperVersion, feedbackSent: settings.SentFeedback);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
