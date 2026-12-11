@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace WuberHelper.Core;
 
@@ -22,7 +24,8 @@ public static class GameFolders
     public static GameInstallInfo Find(
         string? chosenFolder = null,
         Func<string?>? readRegistryInstallPath = null,
-        string? defaultRoot = null)
+        string? defaultRoot = null,
+        Func<string, string?>? fileIdentity = null)
     {
         foreach (string root in CandidateRoots(chosenFolder, readRegistryInstallPath, defaultRoot))
         {
@@ -34,7 +37,7 @@ public static class GameFolders
                 if (!File.Exists(tocPath)) continue;
 
                 (string? version, int? iface) = ReadToc(tocPath);
-                IReadOnlyList<string> savedFiles = FindSavedFiles(client);
+                IReadOnlyList<string> savedFiles = FindSavedFiles(client, fileIdentity);
                 return new GameInstallInfo(true, Path.GetFullPath(client), version, iface, savedFiles, null);
             }
         }
@@ -112,7 +115,7 @@ public static class GameFolders
         return (version, iface);
     }
 
-    private static IReadOnlyList<string> FindSavedFiles(string clientFolder)
+    private static IReadOnlyList<string> FindSavedFiles(string clientFolder, Func<string, string?>? fileIdentity)
     {
         string accountRoot = Path.Combine(clientFolder, "WTF", "Account");
         if (!Directory.Exists(accountRoot)) return Array.Empty<string>();
@@ -126,8 +129,67 @@ public static class GameFolders
             string lua = Path.Combine(acc, "SavedVariables", "Wuber.lua");
             if (File.Exists(lua)) files.Add(Path.GetFullPath(lua));
         }
-        return files;
+        return OneEntryPerFile(files, fileIdentity);
     }
+
+    /// <summary>
+    /// Keeps the first path for each physical file. Players often point several account folders at one shared
+    /// folder with junctions, so the same Wuber.lua comes back under several paths. When a file's identity cannot
+    /// be read its full path stands in for it (every distinct path is kept), and nothing here throws.
+    /// </summary>
+    public static IReadOnlyList<string> OneEntryPerFile(IEnumerable<string> paths, Func<string, string?>? fileIdentity = null)
+    {
+        Func<string, string?> identityOf = fileIdentity ?? ReadFileIdentity;
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        List<string> kept = new();
+        foreach (string path in paths)
+        {
+            string? id;
+            try { id = identityOf(path); }
+            catch (Exception) { id = null; }
+            string key = string.IsNullOrEmpty(id) ? "path:" + path : "file:" + id;
+            if (seen.Add(key)) kept.Add(path);
+        }
+        return kept;
+    }
+
+    /// <summary>
+    /// The file's identity on disk: volume serial number plus file index, read from an open handle. Junctions,
+    /// symbolic links and hard links to one file all give the same value. Null when it cannot be read.
+    /// </summary>
+    public static string? ReadFileIdentity(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (!GetFileInformationByHandle(fs.SafeFileHandle, out ByHandleFileInformation info)) return null;
+            return $"{info.VolumeSerialNumber:x8}-{info.FileIndexHigh:x8}{info.FileIndexLow:x8}";
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ByHandleFileInformation
+    {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out ByHandleFileInformation info);
 
     private static string? ReadRegistryInstallPath()
     {

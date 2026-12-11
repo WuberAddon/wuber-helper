@@ -30,12 +30,12 @@ public static class PayloadBuilder
     {
         List<AccountSnapshot> snapList = snapshots.ToList();
         Dictionary<(string Name, string Realm), bool> listMeByChar = new();
-        foreach (CharacterRecord r in snapList.SelectMany(s => s.Characters))
+        foreach (CharacterRecord r in CharacterMerge.Merge(snapList))
             listMeByChar[(r.Name.ToLowerInvariant(), r.RealmType)] = listMeByChar.TryGetValue((r.Name.ToLowerInvariant(), r.RealmType), out bool prev) ? prev && r.ListMe : r.ListMe;
 
         List<PayloadChar> chars = new();
         List<PayloadOff> off = new();
-        foreach (CharacterChoice c in settings.Characters)
+        foreach (CharacterChoice c in CharacterMerge.DistinctChoices(settings.Characters))
         {
             if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction))
             {

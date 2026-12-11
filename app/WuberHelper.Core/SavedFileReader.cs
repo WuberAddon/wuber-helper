@@ -41,7 +41,13 @@ public static class SavedFileReader
         }
 
         string resolvedAccount = accountName ?? InferAccountName(filePath);
-        return SavedFileReadResult.Ok(BuildSnapshot(resolvedAccount, wuberDb));
+        return SavedFileReadResult.Ok(BuildSnapshot(resolvedAccount, wuberDb) with { WrittenAtUtc = WrittenAt(filePath) });
+    }
+
+    private static DateTime? WrittenAt(string filePath)
+    {
+        try { return File.GetLastWriteTimeUtc(filePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static string InferAccountName(string filePath)
