@@ -53,12 +53,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         }
         bool settingsChanged = false;
         // Older versions saved one entry per junctioned account folder; keep each character once.
-        List<CharacterChoice> distinct = CharacterMerge.DistinctChoices(settings.Characters);
-        if (distinct.Count != settings.Characters.Count)
-        {
-            settings.Characters = distinct;
-            settingsChanged = true;
-        }
+        if (settings.KeepEachCharacterOnce()) settingsChanged = true;
         foreach (CharacterChoice ch in settings.Characters)
         {
             if (listMeByChar.TryGetValue((ch.Name.ToLowerInvariant(), ch.Realm), out bool listMe) && ch.LastKnownListMe != listMe)

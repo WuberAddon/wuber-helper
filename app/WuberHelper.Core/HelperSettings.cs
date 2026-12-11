@@ -110,6 +110,18 @@ public sealed class HelperSettings
         return s;
     }
 
+    /// <summary>
+    /// Keeps each saved character once (an older version saved one entry per junctioned account folder).
+    /// Must run before a side change: afterwards the twin would no longer share the edited entry's side and would stay as a second entry.
+    /// </summary>
+    public bool KeepEachCharacterOnce()
+    {
+        List<CharacterChoice> distinct = CharacterMerge.DistinctChoices(Characters);
+        if (distinct.Count == Characters.Count) return false;
+        Characters = distinct;
+        return true;
+    }
+
     // A new list each time, so a save running on another thread never sees it change.
     public void RememberSentFeedback(string id) => SentFeedback = SentFeedback.Append(id).TakeLast(FeedbackRules.MaxRememberedIds).ToList();
 

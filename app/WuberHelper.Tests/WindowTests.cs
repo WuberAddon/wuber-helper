@@ -81,6 +81,48 @@ public sealed class WindowTests
         return new FakeEngine(settings, game, [snap]);
     }
 
+    [Fact]
+    public void MainWindow_SideChange_OfCharacterSavedTwiceByAnOlderVersion_LeavesOneEntryForTheCharacter()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            form.GetCharacterSideComboBox("Mia Farwalker")!.SelectedIndex = 1; // Alliance
+            Application.DoEvents();
+
+            CharacterChoice mia = Assert.Single(engine.Settings.Characters);
+            Assert.Equal(("A", "H"), (mia.Faction, mia.PreviousFaction));
+            Assert.Single(CharacterMerge.DistinctChoices(engine.Settings.Characters));
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Mia Farwalker"));
+        });
+    }
+
+    [Fact]
+    public void MainWindow_RoleChange_OfCharacterSavedTwiceByAnOlderVersion_LeavesOneEntryForTheCharacter()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            form.GetCharacterRoleComboBox("Mia Farwalker")!.SelectedIndex = 1; // Rider
+            Application.DoEvents();
+
+            CharacterChoice mia = Assert.Single(engine.Settings.Characters);
+            Assert.Equal("r", mia.Role);
+        });
+    }
+
     private static FakeEngine CreateEditEngine()
     {
         FakeEngine engine = CreateFirstRunEngine();

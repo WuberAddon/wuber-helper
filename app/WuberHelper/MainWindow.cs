@@ -310,6 +310,7 @@ public sealed class MainWindow : ThemedForm
             {
                 if (sideBox.SelectedIndex < 0 || sideBox.SelectedIndex == shownSide) return;
                 shownSide = sideBox.SelectedIndex;
+                _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left on the old side
                 c.ChangeSide(shownSide == 1 ? "A" : "H");
                 SaveCharacterEdit();
             };
@@ -330,6 +331,7 @@ public sealed class MainWindow : ThemedForm
                     }
                 }
                 shownRole = roleBox.SelectedIndex;
+                _engine.Settings.KeepEachCharacterOnce();
                 c.ChangeRole(shownRole switch { 0 => "d", 2 => "c", _ => "r" });
                 SaveCharacterEdit();
             };
