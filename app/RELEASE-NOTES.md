@@ -1,7 +1,7 @@
 A small free Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers within about a minute. It never touches the running game, and needs no account.
 
 ## What's new
-- Got an idea for Wuber? Send it from the Help page in the game, and the Helper delivers it after you log out or /reload. Needs a version of Wuber that has the **Send feedback** button.
+- Each character now shows once, even when several account folders are junctions to one shared folder.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.
