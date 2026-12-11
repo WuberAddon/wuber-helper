@@ -2,6 +2,7 @@ A small free Windows app for the Wuber addon. It keeps the shared driver list fr
 
 ## What's new
 - Each character now shows once, even when several account folders are junctions to one shared folder.
+- Change a character's role and side from the main window, any time.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.
