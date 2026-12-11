@@ -67,6 +67,14 @@ public static class PayloadBuilder
             }
         }
 
+        // A character moved to the other side after setup: the old side still has to be taken off.
+        foreach (CharacterChoice c in settings.Characters)
+        {
+            if (c.PreviousFaction is null || c.PreviousFaction == c.Faction) continue;
+            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.PreviousFaction)) continue;
+            off.Add(new(c.Name, c.Realm, c.PreviousFaction));
+        }
+
         Dictionary<(string Realm, string NameLower), (string Faction, string Name)> heldLookup = new();
         HashSet<(string Realm, string NameLower)> ambiguous = new();
         foreach (((string realm, string faction), RealmList list) in heldLists)

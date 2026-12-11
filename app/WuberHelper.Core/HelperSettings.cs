@@ -26,6 +26,41 @@ public sealed class CharacterChoice
     public bool LastKnownListMe { get; set; } = true;
     public bool PendingOff { get; set; }
     public bool SentUnconfirmed { get; set; }
+    /// <summary>The side this character was listed under before the player changed it: still to be taken off there with the next send.</summary>
+    public string? PreviousFaction { get; set; }
+
+    /// <summary>
+    /// The player picked another role after setup. A character that is (or may be) on the list is no longer listed
+    /// with this role, so it shows as waiting and the next send carries the new one.
+    /// </summary>
+    public void ChangeRole(string role)
+    {
+        if (role == Role) return;
+        Role = role;
+        if (Ticked && (WasListed || SentUnconfirmed))
+        {
+            WasListed = false;
+            SentUnconfirmed = true;
+        }
+    }
+
+    /// <summary>
+    /// The player picked the other side after setup. Whatever was listed under the old side is taken off there
+    /// with the next send; the new side is listed (if ticked) in the same send.
+    /// </summary>
+    public void ChangeSide(string faction)
+    {
+        if (faction == Faction) return;
+        string old = Faction;
+        string? prior = PreviousFaction;
+        bool listedBefore = WasListed || SentUnconfirmed || PendingOff;
+        Faction = faction;
+        WasListed = false;
+        SentUnconfirmed = false;
+        // Going back to a side that is still waiting to be taken off: an unticked character keeps that removal; a ticked one is listed again.
+        PendingOff = prior == faction && !Ticked;
+        PreviousFaction = listedBefore ? old : (prior == faction ? null : prior);
+    }
 }
 
 public sealed record ServiceEndpoints([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("service")] string Service, [property: JsonPropertyName("lists")] string Lists)
@@ -48,7 +83,7 @@ public sealed class HelperSettings
     /// <summary>Ids of the feedback messages already sent, newest last, so none is sent twice.</summary>
     public List<string> SentFeedback { get; set; } = new();
     [JsonIgnore]
-    public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
+    public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "settings.json");
 
     public static HelperSettings Load(string? path = null)
@@ -73,6 +108,18 @@ public sealed class HelperSettings
             s.Save(target);
         }
         return s;
+    }
+
+    /// <summary>
+    /// Keeps each saved character once (an older version saved one entry per junctioned account folder).
+    /// Must run before a side change: afterwards the twin would no longer share the edited entry's side and would stay as a second entry.
+    /// </summary>
+    public bool KeepEachCharacterOnce()
+    {
+        List<CharacterChoice> distinct = CharacterMerge.DistinctChoices(Characters);
+        if (distinct.Count == Characters.Count) return false;
+        Characters = distinct;
+        return true;
     }
 
     // A new list each time, so a save running on another thread never sees it change.
