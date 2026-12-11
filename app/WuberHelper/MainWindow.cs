@@ -19,6 +19,8 @@ public sealed class MainWindow : ThemedForm
     private readonly TableLayoutPanel _charsTable = new() { Name = "charsTable", AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0) };
     private readonly Dictionary<string, DarkCheckBox> _charBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _charStatuses = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DarkComboBox> _sideBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DarkComboBox> _roleBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Label _listSummaryLabel = new() { AutoSize = true, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 4) };
     private readonly Label _sentLabel = new() { Name = "sentSummaryLabel", AutoSize = true, Font = WuberTheme.UiFont, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 8), Anchor = AnchorStyles.Left };
 
@@ -196,6 +198,16 @@ public sealed class MainWindow : ThemedForm
     public string GetSentText() => _sentLabel.Text;
     public CheckBox? GetCharacterCheckBox(string name) => _charBoxes.GetValueOrDefault(name);
     public string? GetCharacterStatusText(string name) => _charStatuses.GetValueOrDefault(name);
+    public ComboBox? GetCharacterSideComboBox(string name) => _sideBoxes.GetValueOrDefault(name);
+    public ComboBox? GetCharacterRoleComboBox(string name) => _roleBoxes.GetValueOrDefault(name);
+
+    // A side or role change is saved at once and goes out with the next normal sync; the table is redrawn after the click has finished.
+    private void SaveCharacterEdit()
+    {
+        _engine.SaveSettings();
+        if (IsHandleCreated) BeginInvoke(() => { if (!IsDisposed) RefreshView(); });
+        else RefreshView();
+    }
 
     public void RefreshView()
     {
@@ -218,6 +230,8 @@ public sealed class MainWindow : ThemedForm
         for (int i = 0; i < 4; i++) _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _charBoxes.Clear();
         _charStatuses.Clear();
+        _sideBoxes.Clear();
+        _roleBoxes.Clear();
 
         string[] headers = ["CHARACTER", "REALM TYPE", "SIDE", "ROLE", "STATUS"];
         for (int c = 0; c < headers.Length; c++)
@@ -251,8 +265,6 @@ public sealed class MainWindow : ThemedForm
             // Saved under a realm type the game file does not give this character: it can be unticked, not joined.
             bool unknownRealm = !listMeMap.ContainsKey((c.Name.ToLowerInvariant(), c.Realm))
                 && listMeMap.ContainsKey((c.Name.ToLowerInvariant(), AccountSnapshot.UnknownRealmType));
-            string fac = c.Faction == "A" ? "Alliance" : "Horde";
-            string role = c.Role switch { "d" => "Driver", "c" => "Clicker", _ => "Rider" };
             string status = GetCharacterStatus(c, listMe);
 
             var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe && (!unknownRealm || c.Ticked), Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
@@ -282,8 +294,47 @@ public sealed class MainWindow : ThemedForm
             TagLabel realmTag = WuberTheme.CreateTag(unknownRealm ? "Unknown realm type" : c.Realm, WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
             realmTag.Anchor = AnchorStyles.Left;
             realmTag.Margin = new Padding(0, 3, 14, 3);
-            var facLbl = new Label { Text = fac, AutoSize = true, Font = WuberTheme.UiFont, ForeColor = listMe ? WuberTheme.Text : WuberTheme.Dim, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
-            var roleLbl = new Label { Text = role, AutoSize = true, Font = WuberTheme.UiFont, ForeColor = listMe ? WuberTheme.Text : WuberTheme.Dim, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
+            // Side and role can be changed after setup; same boxes and rules as the first-run window (off when the character cannot be listed).
+            bool canEdit = listMe && !unknownRealm && ListRules.IsValidRealmType(c.Realm);
+            var sideBox = new DarkComboBox { Name = $"sideBox_{c.Name}", Enabled = canEdit, Margin = new Padding(0, 2, 14, 4) };
+            sideBox.Items.AddRange(["Horde", "Alliance"]);
+            sideBox.SelectedIndex = c.Faction == "A" ? 1 : 0;
+            sideBox.SizeToItems(96);
+            var roleBox = new DarkComboBox { Name = $"roleBox_{c.Name}", Enabled = canEdit, Margin = new Padding(0, 2, 14, 4) };
+            roleBox.Items.AddRange(["Driver", "Rider", "Clicker"]);
+            roleBox.SelectedIndex = c.Role switch { "d" => 0, "c" => 2, _ => 1 };
+            roleBox.SizeToItems(96);
+
+            int shownSide = sideBox.SelectedIndex;
+            sideBox.SelectedIndexChanged += (_, _) =>
+            {
+                if (sideBox.SelectedIndex < 0 || sideBox.SelectedIndex == shownSide) return;
+                shownSide = sideBox.SelectedIndex;
+                _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left on the old side
+                c.ChangeSide(shownSide == 1 ? "A" : "H");
+                SaveCharacterEdit();
+            };
+            int shownRole = roleBox.SelectedIndex;
+            bool revertingRole = false;
+            roleBox.SelectedIndexChanged += (_, _) =>
+            {
+                if (revertingRole || roleBox.SelectedIndex < 0 || roleBox.SelectedIndex == shownRole) return;
+                if (roleBox.SelectedIndex == 2 && cb.Checked)
+                {
+                    using var dlg = new ClickerConfirmDialog(c.Name);
+                    if (!_showClickerConfirm(dlg))
+                    {
+                        revertingRole = true;
+                        roleBox.SelectedIndex = shownRole;
+                        revertingRole = false;
+                        return;
+                    }
+                }
+                shownRole = roleBox.SelectedIndex;
+                _engine.Settings.KeepEachCharacterOnce();
+                c.ChangeRole(shownRole switch { 0 => "d", 2 => "c", _ => "r" });
+                SaveCharacterEdit();
+            };
 
             TagLabel statusTag = !listMe
                 ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#13131F"), WuberTheme.Dim, WuberTheme.Iron)
@@ -297,11 +348,13 @@ public sealed class MainWindow : ThemedForm
 
             _charsTable.Controls.Add(cb, 0, row);
             _charsTable.Controls.Add(realmTag, 1, row);
-            _charsTable.Controls.Add(facLbl, 2, row);
-            _charsTable.Controls.Add(roleLbl, 3, row);
+            _charsTable.Controls.Add(sideBox, 2, row);
+            _charsTable.Controls.Add(roleBox, 3, row);
             _charsTable.Controls.Add(statusTag, 4, row);
             _charBoxes[c.Name] = cb;
             _charStatuses[c.Name] = status;
+            _sideBoxes[c.Name] = sideBox;
+            _roleBoxes[c.Name] = roleBox;
             row++;
         }
         _charsTable.RowCount = row;
@@ -348,7 +401,7 @@ public sealed class MainWindow : ThemedForm
 
     private string GetCharacterStatus(CharacterChoice c, bool listMe)
     {
-        bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)) || (c.Ticked && listMe && !c.WasListed);
+        bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)) || (c.Ticked && listMe && !c.WasListed);
         if (waitingToSend) return "Waiting to send";
         if (!listMe) return "\"List me\" is off in Wuber";
         if (c.WasListed) return "On the list";

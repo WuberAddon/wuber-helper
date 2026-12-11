@@ -53,12 +53,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         }
         bool settingsChanged = false;
         // Older versions saved one entry per junctioned account folder; keep each character once.
-        List<CharacterChoice> distinct = CharacterMerge.DistinctChoices(settings.Characters);
-        if (distinct.Count != settings.Characters.Count)
-        {
-            settings.Characters = distinct;
-            settingsChanged = true;
-        }
+        if (settings.KeepEachCharacterOnce()) settingsChanged = true;
         foreach (CharacterChoice ch in settings.Characters)
         {
             if (listMeByChar.TryGetValue((ch.Name.ToLowerInvariant(), ch.Realm), out bool listMe) && ch.LastKnownListMe != listMe)
@@ -83,11 +78,12 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         {
             if (!NameValidator.IsValidName(ch.Name) || !ListRules.IsValidRealmType(ch.Realm) || !ListRules.IsValidFaction(ch.Faction))
             {
-                if (ch.PendingOff || ch.WasListed || ch.SentUnconfirmed)
+                if (ch.PendingOff || ch.WasListed || ch.SentUnconfirmed || ch.PreviousFaction is not null)
                 {
                     ch.PendingOff = false;
                     ch.WasListed = false;
                     ch.SentUnconfirmed = false;
+                    ch.PreviousFaction = null;
                     settingsChanged = true;
                 }
             }
@@ -141,6 +137,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                     ch.SentUnconfirmed = false;
                     ch.PendingOff = false;
                 }
+                ClearOldSideIfTakenOff(ch, offSet);
             }
             if (settingsPath is not null) settings.Save(settingsPath);
         }
@@ -155,11 +152,19 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                     ch.SentUnconfirmed = false;
                     ch.PendingOff = false;
                 }
+                ClearOldSideIfTakenOff(ch, offSet);
             }
             if (settingsPath is not null) settings.Save(settingsPath);
         }
         await RefreshAsync(gameClientFolder, interfaceVersion, ct);
         return res.Ok;
+    }
+
+    // The old side of a character the player moved is done with once the send that took it off has been accepted.
+    private static void ClearOldSideIfTakenOff(CharacterChoice ch, HashSet<(string, string, string)> offSet)
+    {
+        if (ch.PreviousFaction is not null && offSet.Contains((ch.Name.ToLowerInvariant(), ch.Realm, ch.PreviousFaction)))
+            ch.PreviousFaction = null;
     }
 
     private async Task SendFeedbackAsync(List<AccountSnapshot> snapList, string? gameClientFolder, int? interfaceVersion, CancellationToken ct)
@@ -297,7 +302,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         if (res.Ok)
         {
             settings.PendingForget = false;
-            foreach (CharacterChoice c in settings.Characters) { c.WasListed = false; c.SentUnconfirmed = false; c.PendingOff = false; }
+            foreach (CharacterChoice c in settings.Characters) { c.WasListed = false; c.SentUnconfirmed = false; c.PendingOff = false; c.PreviousFaction = null; }
             if (settingsPath is not null) settings.Save(settingsPath);
         }
         return res;
