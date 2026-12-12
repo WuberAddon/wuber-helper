@@ -11,7 +11,8 @@ public sealed class FirstRunWindow : ThemedForm
 
     private sealed record CharRow(CharacterRecord Record, DarkCheckBox Tick, DarkComboBox? Realm, DarkComboBox Faction, DarkComboBox Role);
 
-    // The game often names no realm, and the saved file never says Horde or Alliance: nothing is picked for the player.
+    // Nothing is guessed: a box starts on what the saved file says (the realm type, and the side a newer Wuber saves),
+    // else on "Pick one". The game often names no realm, and an older Wuber saved no side.
     internal const string PickRealm = "Pick one", PickSide = "Pick one";
 
     private readonly IHelperEngine _engine;
@@ -179,7 +180,8 @@ public sealed class FirstRunWindow : ThemedForm
 
             var fac = new DarkComboBox { Name = $"sideBox_{ch.Name}", Enabled = !unsupportedRealm, Margin = new Padding(0, 2, 12, 4) };
             fac.Items.AddRange([PickSide, "Horde", "Alliance"]);
-            fac.SelectedIndex = 0;
+            // The side the saved file says, when it says one; the player can still change it.
+            fac.SelectedIndex = ch.Faction switch { "H" => 1, "A" => 2, _ => 0 };
             fac.SizeToItems(96);
             fac.SelectedIndexChanged += (_, _) => pickNoteLabel.Visible = false;
 

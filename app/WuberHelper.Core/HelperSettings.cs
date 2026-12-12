@@ -168,6 +168,41 @@ public sealed class HelperSettings
         return true;
     }
 
+    /// <summary>
+    /// Fills in what the saved files say about a character the player has not placed yet: its realm type and its side.
+    /// Only a character that is not ticked and has nothing on the list is touched, and only a box in which nothing
+    /// counts as picked, so no listing changes; the player can still change both. Returns whether anything was filled in.
+    /// </summary>
+    public bool FillFromFiles(IReadOnlyList<CharacterRecord> fileChars)
+    {
+        bool changed = false;
+        // A name saved more than once (the same name on two realm types, or the twin an older version saved for a
+        // copied account folder): which entry the file speaks of cannot be told, so none of them is filled.
+        HashSet<string> twice = Characters.GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (CharacterChoice c in Characters)
+        {
+            if (c.Ticked || c.WasListed || c.SentUnconfirmed || c.PendingOff || c.PreviousFaction is not null) continue;
+            if (twice.Contains(c.Name)) continue;
+            List<CharacterRecord> same = fileChars.Where(r => string.Equals(r.Name, c.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (same.Count == 0) continue;
+            // As the main window counts it: the player's pick, or the realm type the file names for this character.
+            bool realmCounts = ListRules.IsValidRealmType(c.Realm) && (c.RealmPicked || same.Any(r => r.RealmType == c.Realm));
+            if (!realmCounts)
+            {
+                // The same name on two realm types: which one this entry is cannot be told.
+                List<string> realms = same.Select(r => r.RealmType).Where(ListRules.IsValidRealmType).Distinct().ToList();
+                if (realms.Count > 1) continue;
+                if (realms.Count == 1 && c.Realm != realms[0]) { c.Realm = realms[0]; changed = true; }
+            }
+            if (ListRules.IsValidFaction(c.Faction)) continue;
+            List<string> sides = same.Where(r => r.RealmType == c.Realm || r.RealmType == AccountSnapshot.UnknownRealmType)
+                .Select(r => r.Faction).Where(ListRules.IsValidFaction).Select(f => f!).Distinct().ToList();
+            if (sides.Count == 1) { c.Faction = sides[0]; changed = true; }
+        }
+        return changed;
+    }
+
     // A new list each time, so a save running on another thread never sees it change.
     public void RememberSentFeedback(string id) => SentFeedback = SentFeedback.Append(id).TakeLast(FeedbackRules.MaxRememberedIds).ToList();
 

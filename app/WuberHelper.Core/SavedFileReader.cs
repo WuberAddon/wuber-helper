@@ -103,7 +103,17 @@ public static class SavedFileReader
                     ? crs.Trim()
                     : AccountSnapshot.UnknownRealmType;
 
-                characters.Add(new CharacterRecord(name, realmType, listMe, wasDriver, isCrew));
+                // The side Wuber saved for the character; anything but "H" or "A" (an older Wuber, no side yet) is no side.
+                string? faction = entry.TryGetValue("faction", out object? facObj) && facObj is string fac && ListRules.IsValidFaction(fac)
+                    ? fac
+                    : null;
+                // The server id of the character's GUID: what the game still says about the realm when it names none.
+                long? serverId = entry.TryGetValue("server", out object? srvObj) && srvObj is double srv
+                    && srv >= 1 && srv <= int.MaxValue && srv == Math.Floor(srv)
+                    ? (long)srv
+                    : null;
+
+                characters.Add(new CharacterRecord(name, realmType, listMe, wasDriver, isCrew, faction, serverId));
             }
         }
 

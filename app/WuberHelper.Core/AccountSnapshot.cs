@@ -11,7 +11,12 @@ public static partial class NameValidator
         !string.IsNullOrEmpty(name) && name.Length <= 40 && NamePattern().IsMatch(name);
 }
 
-public sealed record CharacterRecord(string Name, string RealmType, bool ListMe, bool WasDriver, bool IsCrew = false);
+/// <summary>
+/// One character as a saved file has it. <paramref name="Faction"/> ("H" or "A") and <paramref name="ServerId"/> (the
+/// server id of the character's GUID) are there when Wuber saved them; null when it did not (an older Wuber, a
+/// character with no side yet).
+/// </summary>
+public sealed record CharacterRecord(string Name, string RealmType, bool ListMe, bool WasDriver, bool IsCrew = false, string? Faction = null, long? ServerId = null);
 
 public sealed record DriverSighting(string Name, long At, string RealmType, bool Unlisted);
 
