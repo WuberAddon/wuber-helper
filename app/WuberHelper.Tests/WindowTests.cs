@@ -1873,7 +1873,7 @@ public sealed class WindowTests
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         string manifestPath = Path.Combine(repoRoot, "WuberHelper", "app.manifest");
         string xml = File.ReadAllText(manifestPath);
-        Assert.Contains("version=\"1.1.0.0\"", xml, StringComparison.Ordinal);
+        Assert.Contains("version=\"1.1.1.0\"", xml, StringComparison.Ordinal);
     }
 
     [Fact]

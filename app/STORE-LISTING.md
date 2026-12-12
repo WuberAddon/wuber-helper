@@ -32,10 +32,13 @@ Only five things are sent:
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 
 ## What's new in this version
-- Setup no longer guesses your realm type or Horde/Alliance: you pick them, and the boxes never lock.
-- Change a character's role, side and realm type from the main window, any time.
-- New Start minimized option, so the Helper can start quietly next to the clock.
-- Fixes: characters from every account folder on your PC now show up, and each character shows only once.
+- Characters no longer show twice when an account folder was copied.
+- New characters appear without restarting the Helper.
+- "Show me your World of Warcraft folder" now works with any folder inside the game folder.
+- The list now reaches the game even when its files were marked read-only.
+- Saved files edited in a text editor are now read.
+- Long character lists now scroll, so the buttons stay in view.
+- Character names are now shown with capitals.
 
 ## Links
 - **Privacy policy URL:** https://wuber.io/privacy/helper/
