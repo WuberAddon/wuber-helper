@@ -168,6 +168,7 @@ public sealed class WindowTests
             using var form = new FirstRunWindow(engine);
             ShowOffScreen(form);
             Assert.Equal(0, engine.SyncCount);
+            SideBox(form, "Mia Farwalker").SelectedItem = "Horde"; // the ticked one needs a side
             form.joinButton.PerformClick();
             Application.DoEvents();
             Assert.Equal(1, engine.SyncCount);
@@ -213,8 +214,14 @@ public sealed class WindowTests
         return new FakeEngine(settings, game, [snap]);
     }
 
+    private static ComboBox RealmBox(Control form, string name) =>
+        AllControls(form).OfType<ComboBox>().Single(c => c.Name == $"realmBox_{name}");
+
+    private static ComboBox SideBox(Control form, string name) =>
+        AllControls(form).OfType<ComboBox>().Single(c => c.Name == $"sideBox_{name}");
+
     [Fact]
-    public void FirstRun_UnknownRealmType_SaysSoAndIsNotOffered()
+    public void FirstRun_UnknownRealmType_IsOfferedWithEditableBoxes_NothingGuessed()
     {
         RunSta(() =>
         {
@@ -223,10 +230,72 @@ public sealed class WindowTests
             ShowOffScreen(form);
 
             CheckBox box = form.GetCharacterCheckBox("Rita Roleplay")!;
-            Assert.False(box.Enabled);
-            Assert.False(box.Checked);
-            Assert.Contains(AllControls(form), c => c.Text == "Unknown realm type");
+            Assert.True(box.Enabled);
+            ComboBox realm = RealmBox(form, "Rita Roleplay"), side = SideBox(form, "Rita Roleplay");
+            Assert.True(realm.Enabled);
+            Assert.True(side.Enabled);
+            Assert.True(form.GetCharacterRoleComboBox("Rita Roleplay")!.Enabled);
+            Assert.Equal("Pick one", realm.SelectedItem);
+            Assert.Equal("Pick one", side.SelectedItem);
 
+            // Ticked but nothing picked: Join says what is missing and saves nothing.
+            box.Checked = true;
+            form.joinButton.PerformClick();
+            Application.DoEvents();
+            Assert.Empty(engine.Settings.Characters);
+            Assert.Equal(0, engine.SyncCount);
+            Assert.True(form.pickNoteLabel.Visible);
+            Assert.Contains("Rita Roleplay", form.pickNoteLabel.Text);
+
+            realm.SelectedItem = "US-PvP";
+            side.SelectedItem = "Alliance";
+            form.joinButton.PerformClick();
+            Application.DoEvents();
+            CharacterChoice rita = Assert.Single(engine.Settings.Characters);
+            Assert.Equal(("US-PvP", "A", true), (rita.Realm, rita.Faction, rita.Ticked));
+            Assert.Equal(1, engine.SyncCount);
+        });
+    }
+
+    [Fact]
+    public void FirstRun_SideIsNeverPreselected_AndNamedRealmTypeCanBeCorrected()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+
+            ComboBox side = SideBox(form, "Mia Farwalker");
+            Assert.Equal("Pick one", side.SelectedItem);
+            Assert.DoesNotContain(AllControls(form).OfType<ComboBox>(), c => c.Name.StartsWith("sideBox_") && Equals(c.SelectedItem, "Horde"));
+            ComboBox realm = RealmBox(form, "Mia Farwalker");
+            Assert.True(realm.Enabled);
+            Assert.Equal("EU-PvE", realm.SelectedItem);
+
+            realm.SelectedItem = "US-PvP";
+            side.SelectedItem = "Alliance";
+            form.joinButton.PerformClick();
+            Application.DoEvents();
+            CharacterChoice mia = Assert.Single(engine.Settings.Characters, c => c.Name == "Mia Farwalker");
+            Assert.Equal(("US-PvP", "A"), (mia.Realm, mia.Faction));
+        });
+    }
+
+    [Fact]
+    public void FirstRun_RealmTypeTheListDoesNotCarry_IsNotOffered()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", null, [new CharacterRecord("Pell Rowan", "US-RPPvP", true, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+
+            Assert.False(form.GetCharacterCheckBox("Pell Rowan")!.Enabled);
+            Assert.Contains(AllControls(form), c => c.Text == "Not listed yet on this realm type");
             form.joinButton.PerformClick();
             Application.DoEvents();
             Assert.Empty(engine.Settings.Characters);
@@ -234,26 +303,112 @@ public sealed class WindowTests
     }
 
     [Fact]
-    public void MainWindow_ChoiceSavedUnderBorrowedRealmType_ShowsUnknownAndCanOnlyBeUnticked()
+    public void FirstRun_SaysHowManyAccountFoldersWereRead()
+    {
+        var g = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow", "_forever_"), "2.6.4", 16001, ["a", "b", "c"], null);
+        Assert.Equal("Game folder found. Wuber 2.6.4 found. Characters from 2 of 3 account folders.", FirstRunWindow.GameFoundText(g, 2));
+        Assert.Equal("Game folder found. Wuber 2.6.4 found.", FirstRunWindow.GameFoundText(g with { SavedFiles = ["a"] }, 1));
+        Assert.Equal("Game folder found. Wuber 2.6.4 found. Your saved file could not be read.", FirstRunWindow.GameFoundText(g with { SavedFiles = ["a"] }, 0));
+    }
+
+    [Fact]
+    public void MainWindow_CharacterWhoseRealmTypeThePlayerPicked_CanBeEditedAndTicked()
     {
         RunSta(() =>
         {
             var settings = new HelperSettings { Install = new string('a', 32) };
+            settings.Characters.Add(new CharacterChoice { Name = "Rita Roleplay", Realm = "EU-PvP", RealmPicked = true, Faction = "H", Role = "d", Ticked = false });
+            FakeEngine engine = CreateUnknownRealmEngine(settings);
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+
+            Assert.Equal("EU-PvP", RealmBox(form, "Rita Roleplay").SelectedItem);
+            Assert.True(RealmBox(form, "Rita Roleplay").Enabled);
+            Assert.True(form.GetCharacterSideComboBox("Rita Roleplay")!.Enabled);
+            Assert.True(form.GetCharacterRoleComboBox("Rita Roleplay")!.Enabled);
+            Assert.True(form.GetCharacterCheckBox("Rita Roleplay")!.Enabled);
+
+            RealmBox(form, "Rita Roleplay").SelectedItem = "US-PvP";
+            Application.DoEvents();
+            Assert.Equal("US-PvP", Assert.Single(settings.Characters).Realm);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_RealmTypeCopiedByAnOlderVersion_MustBePicked_UntilThenCanOnlyBeUnticked()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            // Saved by an older version, which copied another character's realm type: not the player's pick.
             settings.Characters.Add(new CharacterChoice { Name = "Rita Roleplay", Realm = "EU-PvP", Faction = "H", Role = "d", Ticked = true, WasListed = true });
             FakeEngine engine = CreateUnknownRealmEngine(settings);
             using var form = new MainWindow(engine, new FakeStartupRegistry());
             ShowOffScreen(form);
 
-            Assert.Contains(AllControls(form), c => c.Text == "Unknown realm type");
-            Assert.DoesNotContain(AllControls(form), c => c.Text == "EU-PvP");
+            Assert.Equal("Pick one", RealmBox(form, "Rita Roleplay").SelectedItem);
+            Assert.True(RealmBox(form, "Rita Roleplay").Enabled);
             CheckBox box = form.GetCharacterCheckBox("Rita Roleplay")!;
             Assert.True(box.Enabled);
-
             box.Checked = false;
             Application.DoEvents();
             Assert.False(settings.Characters[0].Ticked);
             Assert.True(settings.Characters[0].PendingOff);
             Assert.False(form.GetCharacterCheckBox("Rita Roleplay")!.Enabled);
+
+            // Picking it (even the same one) makes it the player's.
+            RealmBox(form, "Rita Roleplay").SelectedItem = "EU-PvP";
+            Application.DoEvents();
+            Assert.True(settings.Characters[0].RealmPicked);
+            Assert.True(form.GetCharacterCheckBox("Rita Roleplay")!.Enabled);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ListedCharacter_RealmTypeChange_KeepsOldListingToTakeOff()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            settings.Characters.Add(new CharacterChoice { Name = "Rita Roleplay", Realm = "EU-PvP", Faction = "A", Role = "d", Ticked = true, WasListed = true });
+            FakeEngine engine = CreateUnknownRealmEngine(settings);
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+
+            RealmBox(form, "Rita Roleplay").SelectedItem = "US-PvP";
+            Application.DoEvents();
+            CharacterChoice rita = Assert.Single(settings.Characters);
+            Assert.Equal(("US-PvP", "A", "EU-PvP"), (rita.Realm, rita.PreviousFaction, rita.PreviousRealm));
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Rita Roleplay"));
+        });
+    }
+
+    [Fact]
+    public void MainWindow_CharacterSetupMissed_IsShownUnticked_AndSavedOncePicked()
+    {
+        RunSta(() =>
+        {
+            // Setup only saw the first account folder; the second one's character shows now.
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "A", Role = "d", Ticked = true, WasListed = true });
+            engine.MutableSnapshots.Add(new AccountSnapshot("12345#2", null, [new CharacterRecord("Tamsin Reedhollow", AccountSnapshot.UnknownRealmType, true, false)], Array.Empty<DriverSighting>()));
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+
+            CheckBox tamsin = form.GetCharacterCheckBox("Tamsin Reedhollow")!;
+            Assert.False(tamsin.Checked);
+            Assert.False(tamsin.Enabled); // nothing picked yet
+            Assert.Equal("Pick realm type and side", form.GetCharacterStatusText("Tamsin Reedhollow"));
+            Assert.DoesNotContain(engine.Settings.Characters, c => c.Name == "Tamsin Reedhollow");
+
+            RealmBox(form, "Tamsin Reedhollow").SelectedItem = "US-PvP";
+            Application.DoEvents();
+            form.GetCharacterSideComboBox("Tamsin Reedhollow")!.SelectedItem = "Alliance";
+            Application.DoEvents();
+
+            CharacterChoice saved = Assert.Single(engine.Settings.Characters, c => c.Name == "Tamsin Reedhollow");
+            Assert.Equal(("US-PvP", "A", false), (saved.Realm, saved.Faction, saved.Ticked));
+            Assert.True(form.GetCharacterCheckBox("Tamsin Reedhollow")!.Enabled);
         });
     }
 
@@ -1052,7 +1207,7 @@ public sealed class WindowTests
     }
 
     [Fact]
-    public void MainWindow_RoleAndSideBoxes_DisabledWhenCharacterCannotBeListed()
+    public void MainWindow_RoleAndSideBoxes_StayEditable_TickOffWhenCharacterCannotBeListed()
     {
         RunSta(() =>
         {
@@ -1067,26 +1222,29 @@ public sealed class WindowTests
 
             Assert.True(form.GetCharacterSideComboBox("Mia Farwalker")!.Enabled);
             Assert.True(form.GetCharacterRoleComboBox("Mia Farwalker")!.Enabled);
-            Assert.False(form.GetCharacterSideComboBox("Hidden Bob")!.Enabled);
-            Assert.False(form.GetCharacterRoleComboBox("Hidden Bob")!.Enabled);
+            // The boxes never lock; only the tick waits ("List me" off in the game, or a realm type still to pick).
+            Assert.True(form.GetCharacterSideComboBox("Hidden Bob")!.Enabled);
+            Assert.True(form.GetCharacterRoleComboBox("Hidden Bob")!.Enabled);
+            Assert.False(form.GetCharacterCheckBox("Hidden Bob")!.Enabled);
             Assert.False(form.GetCharacterCheckBox("Lost Soul")!.Enabled);
-            Assert.False(form.GetCharacterSideComboBox("Lost Soul")!.Enabled);
-            Assert.False(form.GetCharacterRoleComboBox("Lost Soul")!.Enabled);
+            Assert.True(form.GetCharacterSideComboBox("Lost Soul")!.Enabled);
+            Assert.True(form.GetCharacterRoleComboBox("Lost Soul")!.Enabled);
+            Assert.True(RealmBox(form, "Lost Soul").Enabled);
         });
     }
 
     [Fact]
-    public void MainWindow_RealmTypeStaysALabel()
+    public void MainWindow_RealmTypeIsABoxToo()
     {
         RunSta(() =>
         {
             using var form = new MainWindow(CreateEditEngine(), new FakeStartupRegistry());
             ShowOffScreen(form);
             Application.DoEvents();
-            // Two boxes per character (side and role), none for the realm type.
-            Assert.Equal(6, GetAllControls(form).OfType<ComboBox>().Count());
-            Assert.DoesNotContain(GetAllControls(form).OfType<ComboBox>(), c => c.Items.Cast<object>().Any(i => i.ToString()!.StartsWith("EU-", StringComparison.Ordinal)));
-            Assert.Contains(GetAllControls(form), c => c is TagLabel && c.Text == "EU-PvE");
+            // Three boxes per character (realm type, side and role): the game often names no realm, so it can be corrected.
+            Assert.Equal(9, GetAllControls(form).OfType<ComboBox>().Count());
+            Assert.Equal("EU-PvE", RealmBox(form, "Mia Farwalker").SelectedItem);
+            Assert.True(RealmBox(form, "Mia Farwalker").Enabled);
         });
     }
 

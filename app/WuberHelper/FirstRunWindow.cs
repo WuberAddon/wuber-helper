@@ -4,7 +4,10 @@ namespace WuberHelper;
 
 public sealed class FirstRunWindow : ThemedForm
 {
-    private sealed record CharRow(CharacterRecord Record, DarkCheckBox Tick, DarkComboBox Faction, DarkComboBox Role);
+    private sealed record CharRow(CharacterRecord Record, DarkCheckBox Tick, DarkComboBox? Realm, DarkComboBox Faction, DarkComboBox Role);
+
+    // The game often names no realm, and the saved file never says Horde or Alliance: nothing is picked for the player.
+    internal const string PickRealm = "Pick one", PickSide = "Pick one";
 
     private readonly IHelperEngine _engine;
     private readonly Action? _onJoined;
@@ -15,6 +18,17 @@ public sealed class FirstRunWindow : ThemedForm
     private readonly List<CharRow> _rows = new();
     private readonly Dictionary<string, DarkCheckBox> _boxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DarkComboBox> _roleBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DarkComboBox> _realmBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DarkComboBox> _sideBoxes = new(StringComparer.OrdinalIgnoreCase);
+
+    public Label pickNoteLabel { get; } = new()
+    {
+        Name = "pickNoteLabel",
+        AutoSize = true,
+        Visible = false,
+        ForeColor = WuberTheme.Gold,
+        Margin = new Padding(0, 8, 0, 0)
+    };
 
     public Label clickerNoteLabel { get; } = new()
     {
@@ -56,6 +70,7 @@ public sealed class FirstRunWindow : ThemedForm
         tableInner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         tableInner.Controls.Add(_rowsPanel, 0, 0);
         tableInner.Controls.Add(clickerNoteLabel, 0, 1);
+        tableInner.Controls.Add(pickNoteLabel, 0, 2);
         _rowsPanel.SizeChanged += (_, _) => UpdateClickerNoteWidth();
 
         var tableCard = new CardPanel(WuberTheme.PanelBg, WuberTheme.Brass) { Margin = new Padding(0, 0, 0, 12) };
@@ -75,7 +90,8 @@ public sealed class FirstRunWindow : ThemedForm
 
     public CheckBox? GetCharacterCheckBox(string name) => _boxes.GetValueOrDefault(name);
     public ComboBox? GetCharacterRoleComboBox(string name) => _roleBoxes.GetValueOrDefault(name);
-
+    public ComboBox? GetCharacterRealmComboBox(string name) => _realmBoxes.GetValueOrDefault(name);
+    public ComboBox? GetCharacterSideComboBox(string name) => _sideBoxes.GetValueOrDefault(name);
     private void PickFolder()
     {
         using var dlg = new FolderBrowserDialog { Description = "Show me your World of Warcraft folder" };
@@ -90,9 +106,13 @@ public sealed class FirstRunWindow : ThemedForm
         _rows.Clear();
         _boxes.Clear();
         _roleBoxes.Clear();
+        _realmBoxes.Clear();
+        _sideBoxes.Clear();
+        pickNoteLabel.Visible = false;
 
         GameInstallInfo g = _engine.GameInfo;
-        _gameLabel.Text = g.Found ? $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ") : "Game folder not found.";
+        IReadOnlyList<AccountSnapshot> snapshots = _engine.ReadSnapshots();
+        _gameLabel.Text = g.Found ? GameFoundText(g, snapshots.Count) : "Game folder not found.";
         _browseButton.Visible = !g.Found;
 
         string[] headers = ["CHARACTER", "REALM TYPE", "HORDE OR ALLIANCE?", "DRIVER, RIDER OR CLICKER?"];
@@ -106,28 +126,44 @@ public sealed class FirstRunWindow : ThemedForm
         }
 
         int rowIdx = 1;
-        foreach (CharacterRecord ch in CharacterMerge.Merge(_engine.ReadSnapshots()))
+        foreach (CharacterRecord ch in CharacterMerge.Merge(snapshots))
         {
-            bool supportedRealm = ListRules.IsValidRealmType(ch.RealmType);
+            bool unknownRealm = ch.RealmType == AccountSnapshot.UnknownRealmType;
+            // A realm type the game named but the list does not carry yet (RP-PvP): that is certain, not a guess.
+            bool unsupportedRealm = !unknownRealm && !ListRules.IsValidRealmType(ch.RealmType);
             var cb = new DarkCheckBox
             {
                 Text = ch.ListMe ? ch.Name : $"{ch.Name} (\"List me\" is off in Wuber)",
-                Enabled = ch.ListMe && supportedRealm,
-                Checked = ch.ListMe && supportedRealm && ch.WasDriver && !ch.IsCrew,
+                Enabled = ch.ListMe && !unsupportedRealm,
+                Checked = ch.ListMe && !unsupportedRealm && ch.WasDriver && !ch.IsCrew,
                 Margin = new Padding(0, 4, 14, 4)
             };
-            Control realmCtrl = WuberTheme.CreateTag(
-                supportedRealm ? ch.RealmType
-                    : ch.RealmType == AccountSnapshot.UnknownRealmType ? "Unknown realm type" : "Not listed yet on this realm type",
-                WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
-            realmCtrl.Margin = new Padding(0, 4, 14, 4);
+            Control realmCtrl;
+            DarkComboBox? realmBox = null;
+            if (unsupportedRealm)
+            {
+                realmCtrl = WuberTheme.CreateTag("Not listed yet on this realm type", WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
+                realmCtrl.Margin = new Padding(0, 4, 14, 4);
+            }
+            else
+            {
+                // Always a box the player can change: the game often names no realm, and a named one can still be corrected.
+                realmBox = new DarkComboBox { Name = $"realmBox_{ch.Name}", Margin = new Padding(0, 2, 12, 4) };
+                if (unknownRealm) realmBox.Items.Add(PickRealm);
+                foreach (string rt in ListRules.RealmTypes) realmBox.Items.Add(rt);
+                realmBox.SelectedIndex = unknownRealm ? 0 : realmBox.Items.IndexOf(ch.RealmType);
+                realmBox.SizeToItems(96);
+                realmBox.SelectedIndexChanged += (_, _) => pickNoteLabel.Visible = false;
+                realmCtrl = realmBox;
+            }
 
-            var fac = new DarkComboBox { Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 12, 4) };
-            fac.Items.AddRange(["Horde", "Alliance"]);
+            var fac = new DarkComboBox { Name = $"sideBox_{ch.Name}", Enabled = !unsupportedRealm, Margin = new Padding(0, 2, 12, 4) };
+            fac.Items.AddRange([PickSide, "Horde", "Alliance"]);
             fac.SelectedIndex = 0;
             fac.SizeToItems(96);
+            fac.SelectedIndexChanged += (_, _) => pickNoteLabel.Visible = false;
 
-            var role = new DarkComboBox { Enabled = ch.ListMe && supportedRealm, Margin = new Padding(0, 2, 0, 4) };
+            var role = new DarkComboBox { Enabled = !unsupportedRealm, Margin = new Padding(0, 2, 0, 4) };
             role.Items.AddRange(["Driver", "Rider", "Clicker"]);
             int prevRoleIndex = ch.WasDriver ? 0 : 1;
             role.SelectedIndex = prevRoleIndex;
@@ -169,9 +205,11 @@ public sealed class FirstRunWindow : ThemedForm
             _rowsPanel.Controls.Add(realmCtrl, 1, rowIdx);
             _rowsPanel.Controls.Add(fac, 2, rowIdx);
             _rowsPanel.Controls.Add(role, 3, rowIdx);
-            _rows.Add(new CharRow(ch, cb, fac, role));
+            _rows.Add(new CharRow(ch, cb, realmBox, fac, role));
             _boxes[ch.Name] = cb;
             _roleBoxes[ch.Name] = role;
+            _sideBoxes[ch.Name] = fac;
+            if (realmBox is not null) _realmBoxes[ch.Name] = realmBox;
             rowIdx++;
         }
         joinButton.Enabled = _rows.Count > 0;
@@ -181,21 +219,51 @@ public sealed class FirstRunWindow : ThemedForm
     private void UpdateClickerNoteWidth()
     {
         int w = Math.Max(_rowsPanel.Width, _rowsPanel.PreferredSize.Width);
-        if (w > 0) clickerNoteLabel.MaximumSize = new Size(Math.Max(320, w), 0);
+        if (w > 0)
+        {
+            clickerNoteLabel.MaximumSize = new Size(Math.Max(320, w), 0);
+            pickNoteLabel.MaximumSize = new Size(Math.Max(320, w), 0);
+        }
     }
+
+    internal static string GameFoundText(GameInstallInfo g, int filesRead)
+    {
+        string text = $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ");
+        int found = g.SavedFiles.Count;
+        if (found > 1) text += $" Characters from {filesRead} of {found} account folders.";
+        else if (found == 1 && filesRead == 0) text += " Your saved file could not be read.";
+        return text;
+    }
+
+    private static string? PickedRealm(CharRow r) =>
+        r.Realm?.SelectedItem is string s && ListRules.IsValidRealmType(s) ? s : null;
+
+    private static string? PickedSide(CharRow r) => r.Faction.SelectedIndex switch { 1 => "H", 2 => "A", _ => null };
 
     private async Task JoinAsync()
     {
+        // A ticked character needs its realm type and side: the Helper does not guess them.
+        List<string> missing = _rows
+            .Where(r => r.Record.ListMe && r.Tick.Checked && (PickedRealm(r) is null || PickedSide(r) is null))
+            .Select(r => r.Record.Name).ToList();
+        if (missing.Count > 0)
+        {
+            pickNoteLabel.Text = $"Pick the realm type and Horde or Alliance for {string.Join(", ", missing)}, then press Join again.";
+            pickNoteLabel.Visible = true;
+            return;
+        }
         joinButton.Enabled = false;
         _engine.Settings.Characters.Clear();
         foreach (CharRow r in _rows)
         {
-            if (!ListRules.IsValidRealmType(r.Record.RealmType)) continue;
+            if (r.Realm is null) continue; // a realm type the list does not carry yet
             _engine.Settings.Characters.Add(new CharacterChoice
             {
                 Name = r.Record.Name,
-                Realm = r.Record.RealmType,
-                Faction = r.Faction.SelectedIndex == 1 ? "A" : "H",
+                // An unticked character may be left unpicked; it can be picked later in the main window.
+                Realm = PickedRealm(r) ?? string.Empty,
+                RealmPicked = PickedRealm(r) is not null,
+                Faction = PickedSide(r) ?? string.Empty,
                 Role = r.Role.SelectedIndex switch { 0 => "d", 2 => "c", _ => "r" },
                 Ticked = r.Record.ListMe && r.Tick.Checked
             });

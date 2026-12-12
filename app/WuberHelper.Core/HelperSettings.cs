@@ -28,6 +28,20 @@ public sealed class CharacterChoice
     public bool SentUnconfirmed { get; set; }
     /// <summary>The side this character was listed under before the player changed it: still to be taken off there with the next send.</summary>
     public string? PreviousFaction { get; set; }
+    /// <summary>
+    /// The realm type of that old listing when it differs from <see cref="Realm"/> (null: the same realm type).
+    /// Only means something while <see cref="PreviousFaction"/> is set.
+    /// </summary>
+    public string? PreviousRealm { get; set; }
+    /// <summary>
+    /// The player chose <see cref="Realm"/> in the Helper (the game named none, or named another). False for a realm type
+    /// an older version copied from another character: that one is not sent until the player picks it.
+    /// </summary>
+    public bool RealmPicked { get; set; }
+
+    /// <summary>The realm type of the listing still to be taken off, or null when there is none.</summary>
+    [JsonIgnore]
+    public string? OldListingRealm => PreviousFaction is null ? null : (PreviousRealm ?? Realm);
 
     /// <summary>
     /// The player picked another role after setup. A character that is (or may be) on the list is no longer listed
@@ -48,18 +62,49 @@ public sealed class CharacterChoice
     /// The player picked the other side after setup. Whatever was listed under the old side is taken off there
     /// with the next send; the new side is listed (if ticked) in the same send.
     /// </summary>
-    public void ChangeSide(string faction)
+    public void ChangeSide(string faction) => MoveTo(Realm, faction);
+
+    /// <summary>
+    /// The player picked another realm type after setup (the game often names none, so the first pick can be wrong).
+    /// Same rules as a side change: whatever was listed under the old realm type is taken off there with the next send.
+    /// </summary>
+    public void ChangeRealm(string realm)
     {
-        if (faction == Faction) return;
-        string old = Faction;
-        string? prior = PreviousFaction;
-        bool listedBefore = WasListed || SentUnconfirmed || PendingOff;
+        RealmPicked = true;
+        MoveTo(realm, Faction);
+    }
+
+    private void MoveTo(string realm, string faction)
+    {
+        if (realm == Realm && faction == Faction) return;
+        string oldRealm = Realm, oldFaction = Faction;
+        string? priorRealm = OldListingRealm, priorFaction = PreviousFaction;
+        // Only a listing that was (or may have been) sent has to be taken off; a side or realm type never picked has none.
+        bool listedBefore = (WasListed || SentUnconfirmed || PendingOff)
+            && ListRules.IsValidRealmType(oldRealm) && ListRules.IsValidFaction(oldFaction);
+        Realm = realm;
         Faction = faction;
         WasListed = false;
         SentUnconfirmed = false;
-        // Going back to a side that is still waiting to be taken off: an unticked character keeps that removal; a ticked one is listed again.
-        PendingOff = prior == faction && !Ticked;
-        PreviousFaction = listedBefore ? old : (prior == faction ? null : prior);
+        bool backToPrior = priorFaction is not null && priorRealm == realm && priorFaction == faction;
+        // Going back to a place that is still waiting to be taken off: an unticked character keeps that removal; a ticked one is listed again.
+        PendingOff = backToPrior && !Ticked;
+        if (listedBefore) SetOldListing(oldRealm, oldFaction);
+        else if (backToPrior) SetOldListing(null, null);
+        else SetOldListing(priorRealm, priorFaction);
+    }
+
+    private void SetOldListing(string? realm, string? faction)
+    {
+        PreviousFaction = faction;
+        PreviousRealm = faction is null || realm == Realm ? null : realm;
+    }
+
+    /// <summary>Forgets the old listing (it has been taken off, or can no longer be).</summary>
+    public void ClearOldListing()
+    {
+        PreviousFaction = null;
+        PreviousRealm = null;
     }
 }
 

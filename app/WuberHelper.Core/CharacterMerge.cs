@@ -52,5 +52,40 @@ public static class CharacterMerge
         return kept;
     }
 
+    /// <summary>
+    /// The saved file's "List me" for a character the player saved under a realm type. The game often names no realm
+    /// (the file then says "unknown"), and the player picks the realm type in the Helper; that pick matches the file's
+    /// unknown entry for the same name.
+    /// </summary>
+    public static bool TryListMe(IReadOnlyDictionary<(string Name, string Realm), bool> listMeByChar, CharacterChoice choice, out bool listMe)
+    {
+        string lower = choice.Name.ToLowerInvariant();
+        if (listMeByChar.TryGetValue((lower, choice.Realm), out listMe)) return true;
+        // A realm type copied by an older version from another character is not the player's: it matches nothing else.
+        if (!choice.RealmPicked) return false;
+        if (listMeByChar.TryGetValue((lower, AccountSnapshot.UnknownRealmType), out listMe)) return true;
+        bool found = false;
+        listMe = true;
+        foreach (((string name, _), bool on) in listMeByChar)
+        {
+            if (name != lower) continue;
+            found = true;
+            listMe &= on;
+        }
+        if (!found) listMe = false;
+        return found;
+    }
+
+    /// <summary>Whether the saved file names exactly this realm type for the character.</summary>
+    public static bool FileNamesRealm(IReadOnlyDictionary<(string Name, string Realm), bool> listMeByChar, CharacterChoice choice) =>
+        listMeByChar.ContainsKey((choice.Name.ToLowerInvariant(), choice.Realm));
+
+    /// <summary>Whether the saved file has the character at all, under any realm type.</summary>
+    public static bool FileHasName(IReadOnlyDictionary<(string Name, string Realm), bool> listMeByChar, string name)
+    {
+        string lower = name.ToLowerInvariant();
+        return listMeByChar.Keys.Any(k => k.Name == lower);
+    }
+
     private static bool Newer(DateTime? a, DateTime? b) => a.HasValue && (!b.HasValue || a.Value > b.Value);
 }
