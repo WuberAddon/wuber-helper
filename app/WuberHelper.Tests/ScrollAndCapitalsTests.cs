@@ -99,7 +99,7 @@ public sealed class ScrollAndCapitalsTests
         foreach (Control c in controls)
         {
             Assert.True(c.Visible, c.Name + " is hidden");
-            Assert.True(area.Contains(OnScreen(c)), $"{c.Name} '{c.Text}' at {OnScreen(c)} is off the screen {area}");
+            Assert.True(area.Contains(OnScreen(c)), $"{c.Name} '{c.Text}' at {OnScreen(c)} is off the screen {area} :: {Measure(c.FindForm()!, area)}");
             for (Control? p = c.Parent; p is not null; p = p.Parent)
                 Assert.True(OnScreen(p).Contains(OnScreen(c)), $"{c.Name} '{c.Text}' is cut off by {p.GetType().Name}");
         }
