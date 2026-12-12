@@ -77,6 +77,7 @@ public sealed class HelperSettings
     public bool Paused { get; set; }
     public bool PendingForget { get; set; }
     public bool StartWithWindows { get; set; }
+    public bool StartMinimized { get; set; }
     public string? DismissedUpdate { get; set; }
     public string? NotifiedUpdate { get; set; }
     public List<CharacterChoice> Characters { get; set; } = new();

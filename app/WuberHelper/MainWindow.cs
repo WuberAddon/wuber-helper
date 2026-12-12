@@ -36,6 +36,8 @@ public sealed class MainWindow : ThemedForm
     public Button websiteButton { get; } = new() { Name = "websiteButton", Text = "Open the website", Margin = new Padding(0) };
     public Button seeSentButton { get; } = new() { Name = "seeSentButton", Text = "See exactly what was sent", Margin = new Padding(0), Anchor = AnchorStyles.Left };
     public CheckBox startWithWindowsCheckBox { get; } = new DarkCheckBox { Name = "startWithWindowsCheckBox", Text = "Start with Windows", Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 16, 0) };
+    public CheckBox startMinimizedCheckBox { get; } = new DarkCheckBox { Name = "startMinimizedCheckBox", Text = "Start minimized", Anchor = AnchorStyles.Left, Margin = new Padding(0, 4, 16, 0) };
+    private readonly ToolTip _toolTip = new();
 
     public Label clickerNoteLabel { get; } = new()
     {
@@ -77,6 +79,14 @@ public sealed class MainWindow : ThemedForm
             _engine.Settings.StartWithWindows = startWithWindowsCheckBox.Checked;
             _engine.SaveSettings();
         };
+        startMinimizedCheckBox.Checked = _engine.Settings.StartMinimized;
+        startMinimizedCheckBox.CheckedChanged += (_, _) =>
+        {
+            _engine.Settings.StartMinimized = startMinimizedCheckBox.Checked;
+            _engine.SaveSettings();
+        };
+        _toolTip.SetToolTip(startMinimizedCheckBox, "Opens as a tray icon only, with no window: when Windows starts it and when you open it.");
+        Disposed += (_, _) => _toolTip.Dispose();
         pauseButton.Click += async (_, _) =>
         {
             _engine.SetPaused(!_engine.Settings.Paused);
@@ -149,7 +159,10 @@ public sealed class MainWindow : ThemedForm
         var bottomBar = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
         bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bottomBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        bottomBar.Controls.Add(startWithWindowsCheckBox, 0, 0);
+        var startOptions = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Margin = new Padding(0), Anchor = AnchorStyles.Left };
+        startOptions.Controls.Add(startWithWindowsCheckBox, 0, 0);
+        startOptions.Controls.Add(startMinimizedCheckBox, 0, 1);
+        bottomBar.Controls.Add(startOptions, 0, 0);
         bottomBar.Controls.Add(btnGroup, 1, 0);
 
         var root = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, Margin = new Padding(0) };
@@ -194,6 +207,7 @@ public sealed class MainWindow : ThemedForm
         ApplyDpiScale(e.DeviceDpiNew);
     }
 
+    internal string GetStartMinimizedTip() => _toolTip.GetToolTip(startMinimizedCheckBox) ?? string.Empty;
     public string GetListSummaryText() => _listSummaryLabel.Text;
     public string GetSentText() => _sentLabel.Text;
     public CheckBox? GetCharacterCheckBox(string name) => _charBoxes.GetValueOrDefault(name);
