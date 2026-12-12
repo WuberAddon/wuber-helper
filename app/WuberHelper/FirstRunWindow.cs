@@ -2,8 +2,13 @@ using WuberHelper.Core;
 
 namespace WuberHelper;
 
+/// <summary>One character row as a window shows it.</summary>
+internal sealed record ShownCharacter(string Name, string RealmText, string SideText, string RoleText, bool CanTick, bool Ticked, string Status);
+
 public sealed class FirstRunWindow : ThemedForm
 {
+    internal const string RealmNotListedYet = "Not listed yet on this realm type";
+
     private sealed record CharRow(CharacterRecord Record, DarkCheckBox Tick, DarkComboBox? Realm, DarkComboBox Faction, DarkComboBox Role);
 
     // The game often names no realm, and the saved file never says Horde or Alliance: nothing is picked for the player.
@@ -86,7 +91,21 @@ public sealed class FirstRunWindow : ThemedForm
         root.Controls.Add(joinButton, 0, 3);
         SetContent(root);
         Populate();
+        // A new player opens this before the game has saved anything. When they come back to the window after
+        // playing, their characters are there: with no rows yet there are no picks to lose by looking again.
+        Activated += (_, _) => { if (_rows.Count == 0) Populate(); };
     }
+
+    /// <summary>The line under the heading that says what was found on this PC.</summary>
+    internal string GameLineText => _gameLabel.Text;
+
+    /// <summary>Every character row on screen, top to bottom.</summary>
+    internal IReadOnlyList<ShownCharacter> ShownRows => _rows.Select(r => new ShownCharacter(
+        r.Record.Name,
+        r.Realm is null ? RealmNotListedYet : r.Realm.SelectedItem as string ?? string.Empty,
+        r.Faction.SelectedItem as string ?? string.Empty,
+        r.Role.SelectedItem as string ?? string.Empty,
+        r.Tick.Enabled, r.Tick.Checked, string.Empty)).ToList();
 
     public CheckBox? GetCharacterCheckBox(string name) => _boxes.GetValueOrDefault(name);
     public ComboBox? GetCharacterRoleComboBox(string name) => _roleBoxes.GetValueOrDefault(name);
@@ -110,8 +129,9 @@ public sealed class FirstRunWindow : ThemedForm
         _sideBoxes.Clear();
         pickNoteLabel.Visible = false;
 
-        GameInstallInfo g = _engine.GameInfo;
+        // Read first: reading looks at the game folder again, and may find more than was there when the Helper started.
         IReadOnlyList<AccountSnapshot> snapshots = _engine.ReadSnapshots();
+        GameInstallInfo g = _engine.GameInfo;
         _gameLabel.Text = g.Found ? GameFoundText(g, snapshots.Count) : "Game folder not found.";
         _browseButton.Visible = !g.Found;
 
@@ -142,7 +162,7 @@ public sealed class FirstRunWindow : ThemedForm
             DarkComboBox? realmBox = null;
             if (unsupportedRealm)
             {
-                realmCtrl = WuberTheme.CreateTag("Not listed yet on this realm type", WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
+                realmCtrl = WuberTheme.CreateTag(RealmNotListedYet, WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
                 realmCtrl.Margin = new Padding(0, 4, 14, 4);
             }
             else

@@ -150,7 +150,8 @@ public static class SavedFileReader
     private sealed class LuaParser(byte[] src)
     {
         private const int MaxDepth = 64;
-        private int _i;
+        // An editor may have saved the file with a byte order mark in front: the game reads past it, and so does this.
+        private int _i = src.Length >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF ? 3 : 0;
 
         public Dictionary<string, object?>? ParseWuberDb()
         {

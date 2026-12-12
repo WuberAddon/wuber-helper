@@ -49,10 +49,13 @@ public sealed class HkcuStartupRegistry : IStartupRegistry
 
 internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
 {
-    private readonly SendLog _sendLog = new();
+    private readonly SendLog _sendLog;
+    private readonly string? _settingsPath;
+    private readonly Func<string?, GameInstallInfo> _findGame;
     private ListClient _client;
     private Engine _engine;
     private SavedFileWatcher? _watcher;
+    private readonly object _lookGate = new();
 
     public HelperSettings Settings { get; }
     public GameInstallInfo GameInfo { get; private set; }
@@ -62,6 +65,8 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     public CoreEngineAdapter(HelperSettings settings, ServiceEndpoints endpoints)
     {
         Settings = settings;
+        _sendLog = new SendLog();
+        _findGame = folder => GameFolders.Find(folder);
         _client = new ListClient(new HttpClient(), endpoints, Program.GetDisplayVersion());
         _engine = new Engine(Settings, _client, _sendLog, HelperSettings.DefaultPath);
         GameInfo = GameFolders.Find(Settings.GameFolder);
@@ -69,9 +74,14 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
         if (Settings.Characters.Count > 0) AttachWatcher();
     }
 
-    internal CoreEngineAdapter(HelperSettings settings, ListClient client, Engine engine, GameInstallInfo gameInfo)
+    // For tests: the settings file, the send log and the game search can be pointed away from this PC's own.
+    internal CoreEngineAdapter(HelperSettings settings, ListClient client, Engine engine, GameInstallInfo gameInfo,
+        string? settingsPath = null, Func<string?, GameInstallInfo>? findGame = null, SendLog? sendLog = null)
     {
         Settings = settings;
+        _settingsPath = settingsPath;
+        _findGame = findGame ?? (folder => GameFolders.Find(folder));
+        _sendLog = sendLog ?? new SendLog();
         _client = client;
         _engine = engine;
         GameInfo = gameInfo;
@@ -88,25 +98,55 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     }
 
     public IReadOnlyList<string> ReadSendLog() => _sendLog.ReadLines();
-    public void SaveSettings() => Settings.Save();
+    public void SaveSettings() => Settings.Save(_settingsPath);
 
     public void SetPaused(bool paused)
     {
         Settings.Paused = paused;
-        Settings.Save();
+        Settings.Save(_settingsPath);
     }
 
     public void UpdateGameFolder(string? folder)
     {
         Settings.GameFolder = folder;
-        GameInfo = GameFolders.Find(folder);
-        Settings.Save();
+        GameInfo = _findGame(folder);
+        Settings.Save(_settingsPath);
         if (GameInfo.Found && GameInfo.ClientFolder is not null) _engine.LoadCachedLists(GameInfo.ClientFolder);
         if (Settings.Characters.Count > 0) AttachWatcher();
     }
 
-    public IReadOnlyList<AccountSnapshot> ReadSnapshots() =>
-        GameInfo.SavedFiles.Select(p => SavedFileReader.ReadFile(p)).Where(r => r.Success && r.Snapshot is not null).Select(r => r.Snapshot!).ToList();
+    public IReadOnlyList<AccountSnapshot> ReadSnapshots()
+    {
+        LookAtGameFolderAgain();
+        return GameInfo.SavedFiles.Select(p => SavedFileReader.ReadFile(p)).Where(r => r.Success && r.Snapshot is not null).Select(r => r.Snapshot!).ToList();
+    }
+
+    /// <summary>
+    /// The Helper starts with Windows and runs for days, and the game folder changes under it: Wuber is installed
+    /// after the Helper, the first saved file is written at the first logout, a second account is played for the
+    /// first time. So the folder is looked at again each time the saved files are read, not only at start.
+    /// </summary>
+    private void LookAtGameFolderAgain()
+    {
+        lock (_lookGate)
+        {
+            if (!GameInfo.Found || GameInfo.ClientFolder is null)
+            {
+                GameInstallInfo found = _findGame(Settings.GameFolder);
+                if (!found.Found || found.ClientFolder is null) return;
+                GameInfo = found;
+                _engine.LoadCachedLists(found.ClientFolder);
+            }
+            else
+            {
+                IReadOnlyList<string> files = GameFolders.SavedFilesIn(GameInfo.ClientFolder);
+                if (files.SequenceEqual(GameInfo.SavedFiles, StringComparer.OrdinalIgnoreCase)) return;
+                GameInfo = GameInfo with { SavedFiles = files };
+            }
+            // The files being watched are no longer the files there are.
+            if (_watcher is not null || Settings.Characters.Count > 0) AttachWatcher();
+        }
+    }
 
     public async Task<bool> SyncAsync(CancellationToken ct = default)
     {

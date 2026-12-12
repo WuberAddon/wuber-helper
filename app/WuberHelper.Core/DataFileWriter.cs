@@ -26,70 +26,79 @@ public static partial class DataFileWriter
         string dataPath = Path.Combine(gameClientFolder, "Interface", "AddOns", "WuberHelper", "Data.lua");
         if (!File.Exists(dataPath)) return (result, null);
 
-        DateTimeOffset? fetchedAt = new DateTimeOffset(File.GetLastWriteTimeUtc(dataPath), TimeSpan.Zero);
-        long made = 0;
-        string? currentRealm = null;
-        string? currentFaction = null;
-        List<ListEntry>? currentEntries = null;
-
-        foreach (string rawLine in File.ReadLines(dataPath))
+        DateTimeOffset? fetchedAt;
+        try
         {
-            if (made == 0)
-            {
-                Match mm = MadeRegex().Match(rawLine);
-                if (mm.Success && long.TryParse(mm.Groups[1].Value, out long parsedMade) && parsedMade >= 0)
-                    made = parsedMade;
-            }
+            fetchedAt = new DateTimeOffset(File.GetLastWriteTimeUtc(dataPath), TimeSpan.Zero);
+            long made = 0;
+            string? currentRealm = null;
+            string? currentFaction = null;
+            List<ListEntry>? currentEntries = null;
 
-            Match rm = RealmHeaderRegex().Match(rawLine);
-            if (rm.Success)
+            foreach (string rawLine in File.ReadLines(dataPath))
             {
-                string realm = rm.Groups[1].Value;
-                currentRealm = ListRules.IsValidRealmType(realm) ? realm : null;
-                currentFaction = null;
-                currentEntries = null;
-                continue;
-            }
-
-            if (currentRealm is not null)
-            {
-                Match fm = FactionHeaderRegex().Match(rawLine);
-                if (fm.Success)
+                if (made == 0)
                 {
-                    string faction = fm.Groups[1].Value;
-                    if (ListRules.IsValidFaction(faction))
-                    {
-                        currentFaction = faction;
-                        currentEntries = new List<ListEntry>();
-                    }
-                    continue;
+                    Match mm = MadeRegex().Match(rawLine);
+                    if (mm.Success && long.TryParse(mm.Groups[1].Value, out long parsedMade) && parsedMade >= 0)
+                        made = parsedMade;
                 }
-            }
 
-            if (currentRealm is not null && currentFaction is not null && currentEntries is not null)
-            {
-                if (rawLine.TrimStart().StartsWith('}'))
+                Match rm = RealmHeaderRegex().Match(rawLine);
+                if (rm.Success)
                 {
-                    result[(currentRealm, currentFaction)] = new RealmList(1, made, currentRealm, currentFaction, currentEntries);
+                    string realm = rm.Groups[1].Value;
+                    currentRealm = ListRules.IsValidRealmType(realm) ? realm : null;
                     currentFaction = null;
                     currentEntries = null;
                     continue;
                 }
 
-                Match em = EntryLineRegex().Match(rawLine);
-                if (em.Success && currentEntries.Count < MaxEntriesPerList)
+                if (currentRealm is not null)
                 {
-                    string[] parts = em.Groups[1].Value.Split('|');
-                    if (parts.Length == 4
-                        && NameValidator.IsValidName(parts[0])
-                        && ListRules.IsValidRole(parts[1])
-                        && long.TryParse(parts[2], out long heard) && heard >= 0
-                        && int.TryParse(parts[3], out int place) && place >= 0)
+                    Match fm = FactionHeaderRegex().Match(rawLine);
+                    if (fm.Success)
                     {
-                        currentEntries.Add(new ListEntry(parts[0], parts[1], heard, place));
+                        string faction = fm.Groups[1].Value;
+                        if (ListRules.IsValidFaction(faction))
+                        {
+                            currentFaction = faction;
+                            currentEntries = new List<ListEntry>();
+                        }
+                        continue;
+                    }
+                }
+
+                if (currentRealm is not null && currentFaction is not null && currentEntries is not null)
+                {
+                    if (rawLine.TrimStart().StartsWith('}'))
+                    {
+                        result[(currentRealm, currentFaction)] = new RealmList(1, made, currentRealm, currentFaction, currentEntries);
+                        currentFaction = null;
+                        currentEntries = null;
+                        continue;
+                    }
+
+                    Match em = EntryLineRegex().Match(rawLine);
+                    if (em.Success && currentEntries.Count < MaxEntriesPerList)
+                    {
+                        string[] parts = em.Groups[1].Value.Split('|');
+                        if (parts.Length == 4
+                            && NameValidator.IsValidName(parts[0])
+                            && ListRules.IsValidRole(parts[1])
+                            && long.TryParse(parts[2], out long heard) && heard >= 0
+                            && int.TryParse(parts[3], out int place) && place >= 0)
+                        {
+                            currentEntries.Add(new ListEntry(parts[0], parts[1], heard, place));
+                        }
                     }
                 }
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Held by another program just now, or not readable: the lists are simply fetched again.
+            return (new Dictionary<(string Realm, string Faction), RealmList>(), null);
         }
 
         return (result, fetchedAt);
@@ -101,7 +110,9 @@ public static partial class DataFileWriter
         string addonDir = Path.Combine(gameClientFolder, "Interface", "AddOns", "WuberHelper");
         Directory.CreateDirectory(addonDir);
         Encoding utf8 = new UTF8Encoding(false);
-        File.WriteAllText(Path.Combine(addonDir, "WuberHelper.toc"),
+        string tocPath = Path.Combine(addonDir, "WuberHelper.toc");
+        MakeWritable(tocPath);
+        File.WriteAllText(tocPath,
             $"## Interface: {(interfaceVersion is > 0 ? interfaceVersion.Value : 16001)}\n## Title: Wuber Helper data\n## Notes: Names from the Wuber Helper. Data only.\nData.lua\n", utf8);
 
         long maxMade = 0;
@@ -132,6 +143,9 @@ public static partial class DataFileWriter
         string sentIds = string.Join(',', (feedbackSent ?? []).Where(FeedbackRules.IsValidId));
         string sent = sentIds.Length > 0 ? $" feedbackSent = \"{sentIds}\"," : string.Empty;
         string dataPath = Path.Combine(addonDir, "Data.lua"), newPath = dataPath + ".new";
+        MakeWritable(newPath);
+        MakeWritable(dataPath);
+        MakeWritable(dataPath + ".bak");
         File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}}}\n", utf8);
         beforeSwap?.Invoke(newPath);
         if (File.Exists(dataPath))
@@ -141,5 +155,23 @@ public static partial class DataFileWriter
             if (File.Exists(bakPath)) File.Delete(bakPath);
         }
         else File.Move(newPath, dataPath);
+    }
+
+    /// <summary>
+    /// The Helper's own files can be read-only (a game folder copied from a backup, or WTF and AddOns locked by the
+    /// player): they are the Helper's to write, so the mark is taken off. Nothing else in the game folder is touched.
+    /// </summary>
+    private static void MakeWritable(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            FileAttributes attributes = File.GetAttributes(path);
+            if (attributes.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The write that follows reports the problem.
+        }
     }
 }

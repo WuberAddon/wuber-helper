@@ -16,6 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The game-folder fixtures are shared with the Core tests. -->
+    <Compile Include="..\WuberHelper.Core.Tests\RealFolders\WtfTree.cs" Link="RealFolders\WtfTree.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\WuberHelper\WuberHelper.csproj" />
     <ProjectReference Include="..\WuberHelper.Core\WuberHelper.Core.csproj" />
   </ItemGroup>

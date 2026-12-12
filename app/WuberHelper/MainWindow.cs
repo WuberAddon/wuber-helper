@@ -22,6 +22,7 @@ public sealed class MainWindow : ThemedForm
     private readonly Dictionary<string, DarkComboBox> _sideBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DarkComboBox> _roleBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DarkComboBox> _realmBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<ShownCharacter> _shownRows = new();
     private readonly Label _listSummaryLabel = new() { AutoSize = true, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 4) };
     private readonly Label _sentLabel = new() { Name = "sentSummaryLabel", AutoSize = true, Font = WuberTheme.UiFont, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 8), Anchor = AnchorStyles.Left };
 
@@ -209,6 +210,8 @@ public sealed class MainWindow : ThemedForm
     }
 
     internal string GetStartMinimizedTip() => _toolTip.GetToolTip(startMinimizedCheckBox) ?? string.Empty;
+    /// <summary>Every character row on screen, top to bottom.</summary>
+    internal IReadOnlyList<ShownCharacter> ShownRows => _shownRows.ToList();
     public string GetListSummaryText() => _listSummaryLabel.Text;
     public string GetSentText() => _sentLabel.Text;
     public CheckBox? GetCharacterCheckBox(string name) => _charBoxes.GetValueOrDefault(name);
@@ -231,11 +234,13 @@ public sealed class MainWindow : ThemedForm
         _lamp.SetPaused(paused);
         pauseButton.Text = paused ? "Resume" : "Pause";
 
+        // The saved files are read once per redraw (they can be large), and before the game line: reading looks at the game folder again.
+        IReadOnlyList<CharacterRecord> fileChars = CharacterMerge.Merge(_engine.ReadSnapshots());
         GameInstallInfo g = _engine.GameInfo;
         _gameLabel.Text = g.Found ? $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ") : "Game folder not found.";
 
         var listMeMap = new Dictionary<(string Name, string Realm), bool>();
-        foreach (CharacterRecord rec in CharacterMerge.Merge(_engine.ReadSnapshots()))
+        foreach (CharacterRecord rec in fileChars)
         {
             var key = (rec.Name.ToLowerInvariant(), rec.RealmType);
             listMeMap[key] = listMeMap.TryGetValue(key, out bool prev) ? prev && rec.ListMe : rec.ListMe;
@@ -249,6 +254,7 @@ public sealed class MainWindow : ThemedForm
         _sideBoxes.Clear();
         _roleBoxes.Clear();
         _realmBoxes.Clear();
+        _shownRows.Clear();
 
         string[] headers = ["CHARACTER", "REALM TYPE", "SIDE", "ROLE", "STATUS"];
         for (int c = 0; c < headers.Length; c++)
@@ -270,7 +276,7 @@ public sealed class MainWindow : ThemedForm
         // with nothing picked, and saved once the player picks something for them.
         var savedNames = new HashSet<string>(_engine.Settings.Characters.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
         var newChars = new HashSet<CharacterChoice>();
-        foreach (CharacterRecord rec in CharacterMerge.Merge(_engine.ReadSnapshots()))
+        foreach (CharacterRecord rec in fileChars)
         {
             bool known = ListRules.IsValidRealmType(rec.RealmType);
             if (!known && rec.RealmType != AccountSnapshot.UnknownRealmType) continue; // a realm type the list does not carry yet
@@ -419,6 +425,8 @@ public sealed class MainWindow : ThemedForm
             _sideBoxes[c.Name] = sideBox;
             _roleBoxes[c.Name] = roleBox;
             _realmBoxes[c.Name] = realmBox;
+            _shownRows.Add(new ShownCharacter(c.Name, realmBox.SelectedItem as string ?? string.Empty, sideBox.SelectedItem as string ?? string.Empty,
+                roleBox.SelectedItem as string ?? string.Empty, cb.Enabled, cb.Checked, status));
             row++;
         }
         _charsTable.RowCount = row;

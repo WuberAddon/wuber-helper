@@ -5,6 +5,8 @@ using Xunit;
 
 namespace WuberHelper.Tests;
 
+// The window test classes share one collection: windows on two threads at once share fonts and images, and measure wrongly.
+[Collection("Windows")]
 public sealed class WindowTests
 {
     private sealed class FakeEngine(HelperSettings settings, GameInstallInfo gameInfo, IReadOnlyList<AccountSnapshot> snapshots) : IHelperEngine

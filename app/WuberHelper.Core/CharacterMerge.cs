@@ -10,15 +10,35 @@ public static class CharacterMerge
     /// Characters from all snapshots, each name (any letter case) and realm type once, in the order first seen.
     /// When two files carry the same character, the copy from the file written most recently wins, "List me"
     /// included. When the files cannot be told apart by time, "List me" stays on only if every copy has it on.
+    /// A copy that names no realm type is the same character as a copy of that name that does name one (an account
+    /// folder copied to a second account keeps the first one's characters as they were on the day of the copy): it
+    /// is merged into that one, never shown beside it.
     /// </summary>
     public static IReadOnlyList<CharacterRecord> Merge(IEnumerable<AccountSnapshot> snapshots)
     {
+        List<AccountSnapshot> snaps = snapshots.ToList();
+        Dictionary<string, List<string>> namedRealms = new();
+        foreach (CharacterRecord rec in snaps.SelectMany(s => s.Characters))
+        {
+            if (rec.RealmType == AccountSnapshot.UnknownRealmType) continue;
+            string name = rec.Name.ToLowerInvariant();
+            if (!namedRealms.TryGetValue(name, out List<string>? realms)) namedRealms[name] = realms = new();
+            if (!realms.Contains(rec.RealmType, StringComparer.OrdinalIgnoreCase)) realms.Add(rec.RealmType);
+        }
+
         Dictionary<(string Name, string Realm), (CharacterRecord Record, DateTime? At)> best = new();
         List<(string Name, string Realm)> order = new();
-        foreach (AccountSnapshot snap in snapshots)
+        foreach (AccountSnapshot snap in snaps)
         {
-            foreach (CharacterRecord rec in snap.Characters)
+            foreach (CharacterRecord read in snap.Characters)
             {
+                CharacterRecord rec = read;
+                if (rec.RealmType == AccountSnapshot.UnknownRealmType && namedRealms.TryGetValue(rec.Name.ToLowerInvariant(), out List<string>? named))
+                {
+                    // Named under two realm types elsewhere: which of them this copy is cannot be told, and both are there already.
+                    if (named.Count != 1) continue;
+                    rec = rec with { RealmType = named[0] };
+                }
                 var key = (rec.Name.ToLowerInvariant(), rec.RealmType.ToLowerInvariant());
                 if (!best.TryGetValue(key, out var held))
                 {
@@ -49,6 +69,11 @@ public static class CharacterMerge
             }
             else if (c.Ticked && !kept[i].Ticked) kept[i] = c;
         }
+        // An entry with no realm type picked and nothing listed, beside an entry of the same name that has its realm
+        // type: an earlier version saved one for a character whose copy in another account folder named no realm.
+        HashSet<string> placed = kept.Where(c => ListRules.IsValidRealmType(c.Realm)).Select(c => c.Name.ToLowerInvariant()).ToHashSet();
+        kept.RemoveAll(c => !ListRules.IsValidRealmType(c.Realm) && placed.Contains(c.Name.ToLowerInvariant())
+            && !c.Ticked && !c.WasListed && !c.SentUnconfirmed && !c.PendingOff && c.PreviousFaction is null);
         return kept;
     }
 

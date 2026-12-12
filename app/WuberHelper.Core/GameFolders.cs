@@ -37,8 +37,8 @@ public static class GameFolders
                 if (!File.Exists(tocPath)) continue;
 
                 (string? version, int? iface) = ReadToc(tocPath);
-                IReadOnlyList<string> savedFiles = FindSavedFiles(client, fileIdentity);
-                return new GameInstallInfo(true, Path.GetFullPath(client), version, iface, savedFiles, null);
+                IReadOnlyList<string> savedFiles = SavedFilesIn(client, fileIdentity);
+                return new GameInstallInfo(true, Path.TrimEndingDirectorySeparator(Path.GetFullPath(client)), version, iface, savedFiles, null);
             }
         }
 
@@ -50,13 +50,42 @@ public static class GameFolders
         Func<string?>? readRegistryInstallPath,
         string? defaultRoot)
     {
-        if (!string.IsNullOrWhiteSpace(chosenFolder)) yield return chosenFolder;
+        foreach (string folder in WithParents(chosenFolder)) yield return folder;
 
         string? regPath = (readRegistryInstallPath ?? ReadRegistryInstallPath)();
-        if (!string.IsNullOrWhiteSpace(regPath)) yield return regPath;
+        foreach (string folder in WithParents(regPath)) yield return folder;
 
         string fallback = string.IsNullOrWhiteSpace(defaultRoot) ? DefaultRoot : defaultRoot;
         yield return fallback;
+    }
+
+    // Deep enough to get from an account's SavedVariables folder up to the folder the game is installed in.
+    private const int MaxParents = 5;
+
+    /// <summary>
+    /// The folder itself, then the folders it sits in. Players point at the folder they know (WTF, AddOns, another
+    /// version's folder beside this one), and Windows remembers the path of whichever version was installed last.
+    /// </summary>
+    private static List<string> WithParents(string? folder)
+    {
+        List<string> folders = new();
+        if (string.IsNullOrWhiteSpace(folder)) return folders;
+        folders.Add(folder);
+        try
+        {
+            string? dir = Path.GetFullPath(folder);
+            for (int up = 0; up < MaxParents; up++)
+            {
+                dir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(dir));
+                if (string.IsNullOrEmpty(dir)) break;
+                folders.Add(dir);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or System.Security.SecurityException)
+        {
+            // Not a path Windows can make sense of: only the folder as given is tried.
+        }
+        return folders;
     }
 
     private static IEnumerable<string> CandidateClientFolders(string root)
@@ -98,29 +127,43 @@ public static class GameFolders
     {
         string? version = null;
         int? iface = null;
-        foreach (string line in File.ReadLines(tocPath))
+        try
         {
-            string trimmed = line.Trim();
-            if (trimmed.StartsWith("## Version:", StringComparison.OrdinalIgnoreCase))
+            foreach (string line in File.ReadLines(tocPath))
             {
-                string v = trimmed["## Version:".Length..].Trim();
-                if (v.Length > 0) version = v;
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith("## Version:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string v = trimmed["## Version:".Length..].Trim();
+                    if (v.Length > 0) version = v;
+                }
+                else if (trimmed.StartsWith("## Interface:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string raw = trimmed["## Interface:".Length..].Trim();
+                    if (int.TryParse(raw, out int parsed)) iface = parsed;
+                }
             }
-            else if (trimmed.StartsWith("## Interface:", StringComparison.OrdinalIgnoreCase))
-            {
-                string raw = trimmed["## Interface:".Length..].Trim();
-                if (int.TryParse(raw, out int parsed)) iface = parsed;
-            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An addon updater or a virus scanner can hold the file for a moment: the game is there all the same.
         }
         return (version, iface);
     }
 
-    private static IReadOnlyList<string> FindSavedFiles(string clientFolder, Func<string, string?>? fileIdentity)
+    /// <summary>
+    /// Wuber's saved file in every account folder of a game client folder, each physical file once. Saved files
+    /// and whole account folders appear while the Helper runs (a first login, a second subscription), so this is
+    /// asked again whenever the files are about to be read.
+    /// </summary>
+    public static IReadOnlyList<string> SavedFilesIn(string clientFolder, Func<string, string?>? fileIdentity = null)
     {
         string accountRoot = Path.Combine(clientFolder, "WTF", "Account");
         if (!Directory.Exists(accountRoot)) return Array.Empty<string>();
 
-        string[] accounts = Directory.GetDirectories(accountRoot);
+        string[] accounts;
+        try { accounts = Directory.GetDirectories(accountRoot); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Array.Empty<string>(); }
         Array.Sort(accounts, StringComparer.OrdinalIgnoreCase);
 
         List<string> files = new();
