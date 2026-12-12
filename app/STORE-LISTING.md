@@ -8,7 +8,7 @@ Wuber Helper is a lightweight, open-source Windows tray app for the Wuber World 
 
 ### How it works
 1. Open Wuber Helper and let it find your World of Warcraft folder.
-2. Tick the characters you want to list and select **Join the Wuber list**.
+2. Tick the characters you want to list, pick their realm type and side if asked, and select **Join the Wuber list**.
 3. The app updates your local addon data file automatically in the background.
 
 ### What it reads and sends
@@ -32,7 +32,10 @@ Only five things are sent:
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 
 ## What's new in this version
-- Delivers the feedback you send from inside Wuber, so you never have to leave the game.
+- Setup no longer guesses your realm type or Horde/Alliance: you pick them, and the boxes never lock.
+- Change a character's role, side and realm type from the main window, any time.
+- New Start minimized option, so the Helper can start quietly next to the clock.
+- Fixes: characters from every account folder on your PC now show up, and each character shows only once.
 
 ## Links
 - **Privacy policy URL:** https://wuber.io/privacy/helper/
