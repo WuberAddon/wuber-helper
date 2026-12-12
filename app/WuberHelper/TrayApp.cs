@@ -170,12 +170,15 @@ internal sealed class TrayApp : ApplicationContext
             await PollAsync();
         };
         _timer.Start();
-        ShowWindow();
+        if (ShouldShowWindowAtStart(_engine.Settings)) ShowWindow();
         if (ShouldRunPeriodicSync(_engine.Settings))
         {
             _ = RefreshAndUpdateAsync();
         }
     }
+
+    /// <summary>With "Start minimized" on, only the tray icon appears; its Open item and a double-click show the window.</summary>
+    internal static bool ShouldShowWindowAtStart(HelperSettings settings) => !settings.StartMinimized;
 
     internal static bool ShouldRunPeriodicSync(HelperSettings settings) =>
         !settings.Paused && (settings.Characters.Count > 0 || settings.HasPendingRemovals);

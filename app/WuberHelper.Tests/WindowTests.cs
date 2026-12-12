@@ -325,6 +325,40 @@ public sealed class WindowTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MainWindow_StartMinimized_OffByDefault_SavedWithSettings_WithOrWithoutStartWithWindows(bool startWithWindows)
+    {
+        RunSta(() =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"wh-minimized-{Guid.NewGuid():N}.json");
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.SettingsPath = path;
+            var reg = new FakeStartupRegistry();
+            reg.SetEnabled(startWithWindows);
+            using var form = new MainWindow(engine, reg);
+            ShowOffScreen(form);
+
+            Assert.Equal("Start minimized", form.startMinimizedCheckBox.Text);
+            Assert.False(form.startMinimizedCheckBox.Checked);
+            Assert.True(form.startMinimizedCheckBox.Enabled);
+            Assert.Contains("tray", form.GetStartMinimizedTip());
+            Assert.True(TrayApp.ShouldShowWindowAtStart(engine.Settings));
+
+            form.startMinimizedCheckBox.Checked = true;
+            HelperSettings saved = HelperSettings.Load(path);
+            Assert.True(saved.StartMinimized);
+            Assert.False(TrayApp.ShouldShowWindowAtStart(saved));
+            Assert.Equal(startWithWindows, reg.IsEnabled());
+            using var reopened = new MainWindow(engine, reg);
+            Assert.True(reopened.startMinimizedCheckBox.Checked);
+
+            form.startMinimizedCheckBox.Checked = false;
+            Assert.True(TrayApp.ShouldShowWindowAtStart(HelperSettings.Load(path)));
+        });
+    }
+
     [Fact]
     public void MainWindow_PluralsAndLastSentExactText()
     {
