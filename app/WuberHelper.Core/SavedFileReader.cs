@@ -319,6 +319,30 @@ public static class SavedFileReader
             return double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
         }
 
+        // The game writes a number that is not a number the way the C library prints it: "-nan(ind)" on Windows.
+        // One such value (an average of nothing, say) must not make the whole saved file, and so a whole account, unreadable.
+        private double SkipNanTag()
+        {
+            if (Peek() != (byte)'(') return double.NaN;
+            int j = _i + 1;
+            while (j < src.Length && (IsIdentPart(src[j]))) j++;
+            if (j < src.Length && src[j] == (byte)')') _i = j + 1;
+            return double.NaN;
+        }
+
+        // Older Windows spellings: "1.#INF", "-1.#IND", "1.#QNAN" (read after the "1." part).
+        private double? ReadOddNumberTail(bool negative)
+        {
+            if (Peek() != (byte)'#') return null;
+            _i++;
+            int start = _i;
+            while (IsIdentPart(Peek())) _i++;
+            string w = Encoding.ASCII.GetString(src, start, _i - start).ToUpperInvariant();
+            if (w == "INF") return negative ? double.NegativeInfinity : double.PositiveInfinity;
+            if (w is "IND" or "QNAN" or "SNAN") return double.NaN;
+            return Fail<double?>($"unexpected #{w}");
+        }
+
         private static bool IsHex(byte b) => b is (>= (byte)'0' and <= (byte)'9') or (>= (byte)'a' and <= (byte)'f') or (>= (byte)'A' and <= (byte)'F');
         private static bool IsIdentStart(byte b) => b is (>= (byte)'A' and <= (byte)'Z') or (>= (byte)'a' and <= (byte)'z') or (byte)'_';
         private static bool IsIdentPart(byte b) => IsIdentStart(b) || b is >= (byte)'0' and <= (byte)'9';
@@ -406,10 +430,11 @@ public static class SavedFileReader
                     _i++;
                     string w = ReadName();
                     if (w == "inf") return double.NegativeInfinity;
-                    if (w == "nan") return double.NaN;
+                    if (w == "nan") { SkipNanTag(); return double.NaN; }
                     Fail($"unexpected -{w}");
                 }
-                return ReadNumber();
+                double num = ReadNumber();
+                return ReadOddNumberTail(negative: c == (byte)'-') ?? num;
             }
             if (IsIdentStart(c))
             {
@@ -420,7 +445,7 @@ public static class SavedFileReader
                     "false" => false,
                     "nil" => null,
                     "inf" => double.PositiveInfinity,
-                    "nan" => double.NaN,
+                    "nan" => SkipNanTag(),
                     _ => Fail<object?>($"unexpected name {w}")
                 };
             }

@@ -42,7 +42,7 @@ public static class PayloadBuilder
                 c.PendingOff = false;
                 continue;
             }
-            bool hasSnap = listMeByChar.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool listMe);
+            bool hasSnap = CharacterMerge.TryListMe(listMeByChar, c, out bool listMe);
             if (hasSnap)
             {
                 if (listMe)
@@ -67,12 +67,13 @@ public static class PayloadBuilder
             }
         }
 
-        // A character moved to the other side after setup: the old side still has to be taken off.
+        // A character moved to the other side or realm type after setup: the old listing still has to be taken off.
         foreach (CharacterChoice c in settings.Characters)
         {
-            if (c.PreviousFaction is null || c.PreviousFaction == c.Faction) continue;
-            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.PreviousFaction)) continue;
-            off.Add(new(c.Name, c.Realm, c.PreviousFaction));
+            if (c.PreviousFaction is null || c.OldListingRealm is not string oldRealm) continue;
+            if (oldRealm == c.Realm && c.PreviousFaction == c.Faction) continue;
+            if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(oldRealm) || !ListRules.IsValidFaction(c.PreviousFaction)) continue;
+            off.Add(new(c.Name, oldRealm, c.PreviousFaction));
         }
 
         Dictionary<(string Realm, string NameLower), (string Faction, string Name)> heldLookup = new();

@@ -151,6 +151,8 @@ public sealed class GameFoldersJunctionTests : IDisposable
             string sv = Path.Combine(client, "WTF", "Account", acc, "SavedVariables");
             Directory.CreateDirectory(sv);
             File.WriteAllText(Path.Combine(sv, "Wuber.lua"), "WuberDB = {}\n");
+            // One physical file has one write time; the same-file check also compares size and write time.
+            File.SetLastWriteTimeUtc(Path.Combine(sv, "Wuber.lua"), new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
         }
 
         // Pretend AAA and BBB are one physical file; CCC is its own.

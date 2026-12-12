@@ -21,6 +21,7 @@ public sealed class MainWindow : ThemedForm
     private readonly Dictionary<string, string> _charStatuses = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DarkComboBox> _sideBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DarkComboBox> _roleBoxes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DarkComboBox> _realmBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Label _listSummaryLabel = new() { AutoSize = true, ForeColor = WuberTheme.Text, Margin = new Padding(0, 0, 0, 4) };
     private readonly Label _sentLabel = new() { Name = "sentSummaryLabel", AutoSize = true, Font = WuberTheme.UiFont, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 0, 0, 8), Anchor = AnchorStyles.Left };
 
@@ -214,6 +215,7 @@ public sealed class MainWindow : ThemedForm
     public string? GetCharacterStatusText(string name) => _charStatuses.GetValueOrDefault(name);
     public ComboBox? GetCharacterSideComboBox(string name) => _sideBoxes.GetValueOrDefault(name);
     public ComboBox? GetCharacterRoleComboBox(string name) => _roleBoxes.GetValueOrDefault(name);
+    public ComboBox? GetCharacterRealmComboBox(string name) => _realmBoxes.GetValueOrDefault(name);
 
     // A side or role change is saved at once and goes out with the next normal sync; the table is redrawn after the click has finished.
     private void SaveCharacterEdit()
@@ -246,6 +248,7 @@ public sealed class MainWindow : ThemedForm
         _charStatuses.Clear();
         _sideBoxes.Clear();
         _roleBoxes.Clear();
+        _realmBoxes.Clear();
 
         string[] headers = ["CHARACTER", "REALM TYPE", "SIDE", "ROLE", "STATUS"];
         for (int c = 0; c < headers.Length; c++)
@@ -263,10 +266,30 @@ public sealed class MainWindow : ThemedForm
 
         // A character saved twice by an older version (account folders that were junctions) still shows once.
         List<CharacterChoice> shownChars = CharacterMerge.DistinctChoices(_engine.Settings.Characters);
+        // Characters in a saved file that setup did not list (another account folder, a new character): shown unticked
+        // with nothing picked, and saved once the player picks something for them.
+        var savedNames = new HashSet<string>(_engine.Settings.Characters.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
+        var newChars = new HashSet<CharacterChoice>();
+        foreach (CharacterRecord rec in CharacterMerge.Merge(_engine.ReadSnapshots()))
+        {
+            bool known = ListRules.IsValidRealmType(rec.RealmType);
+            if (!known && rec.RealmType != AccountSnapshot.UnknownRealmType) continue; // a realm type the list does not carry yet
+            if (!savedNames.Add(rec.Name)) continue;
+            var fresh = new CharacterChoice
+            {
+                Name = rec.Name,
+                Realm = known ? rec.RealmType : string.Empty,
+                Faction = string.Empty,
+                Role = rec.WasDriver && !rec.IsCrew ? "d" : "r",
+                LastKnownListMe = rec.ListMe
+            };
+            shownChars.Add(fresh);
+            newChars.Add(fresh);
+        }
         int statusWidth = TextRenderer.MeasureText("Not on the list", WuberTheme.EyebrowFont).Width + 16;
         foreach (CharacterChoice c in shownChars)
         {
-            bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
+            bool listMe = CharacterMerge.TryListMe(listMeMap, c, out bool lm) ? lm : c.LastKnownListMe;
             string s = GetCharacterStatus(c, listMe);
             int w = TextRenderer.MeasureText(s, WuberTheme.EyebrowFont).Width + 16;
             if (w > statusWidth) statusWidth = w;
@@ -275,13 +298,21 @@ public sealed class MainWindow : ThemedForm
         int row = 1;
         foreach (CharacterChoice c in shownChars)
         {
-            bool listMe = listMeMap.TryGetValue((c.Name.ToLowerInvariant(), c.Realm), out bool lm) ? lm : c.LastKnownListMe;
-            // Saved under a realm type the game file does not give this character: it can be unticked, not joined.
-            bool unknownRealm = !listMeMap.ContainsKey((c.Name.ToLowerInvariant(), c.Realm))
-                && listMeMap.ContainsKey((c.Name.ToLowerInvariant(), AccountSnapshot.UnknownRealmType));
-            string status = GetCharacterStatus(c, listMe);
+            bool listMe = CharacterMerge.TryListMe(listMeMap, c, out bool lm) ? lm : c.LastKnownListMe;
+            // The game often names no realm and never the side, so the player's own picks are what counts; until both are
+            // picked the character can only be unticked.
+            // A realm type counts when the player picked it, the game file names it, or the file has no word on the character.
+            bool realmPicked = ListRules.IsValidRealmType(c.Realm)
+                && (c.RealmPicked || CharacterMerge.FileNamesRealm(listMeMap, c) || !CharacterMerge.FileHasName(listMeMap, c.Name));
+            bool picked = realmPicked && ListRules.IsValidFaction(c.Faction);
+            string status = GetCharacterStatus(c, listMe, picked);
+            // A character seen for the first time is saved when the player picks something for it.
+            void KeepIfNew()
+            {
+                if (newChars.Remove(c)) _engine.Settings.Characters.Add(c);
+            }
 
-            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe && (!unknownRealm || c.Ticked), Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
+            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe && (picked || c.Ticked), Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
             bool reverting = false;
             cb.CheckedChanged += async (_, _) =>
             {
@@ -305,27 +336,44 @@ public sealed class MainWindow : ThemedForm
                 RefreshView();
             };
 
-            TagLabel realmTag = WuberTheme.CreateTag(unknownRealm ? "Unknown realm type" : c.Realm, WuberTheme.Night, WuberTheme.Muted, WuberTheme.Iron);
-            realmTag.Anchor = AnchorStyles.Left;
-            realmTag.Margin = new Padding(0, 3, 14, 3);
-            // Side and role can be changed after setup; same boxes and rules as the first-run window (off when the character cannot be listed).
-            bool canEdit = listMe && !unknownRealm && ListRules.IsValidRealmType(c.Realm);
-            var sideBox = new DarkComboBox { Name = $"sideBox_{c.Name}", Enabled = canEdit, Margin = new Padding(0, 2, 14, 4) };
+            // Realm type, side and role can always be changed after setup: the game often names no realm and never the side.
+            var realmBox = new DarkComboBox { Name = $"realmBox_{c.Name}", Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 14, 4) };
+            if (!realmPicked) realmBox.Items.Add(FirstRunWindow.PickRealm);
+            foreach (string rt in ListRules.RealmTypes) realmBox.Items.Add(rt);
+            realmBox.SelectedIndex = realmPicked ? realmBox.Items.IndexOf(c.Realm) : 0;
+            realmBox.SizeToItems(96);
+            var sideBox = new DarkComboBox { Name = $"sideBox_{c.Name}", Margin = new Padding(0, 2, 14, 4) };
+            bool sidePicked = ListRules.IsValidFaction(c.Faction);
+            if (!sidePicked) sideBox.Items.Add(FirstRunWindow.PickSide);
             sideBox.Items.AddRange(["Horde", "Alliance"]);
-            sideBox.SelectedIndex = c.Faction == "A" ? 1 : 0;
+            sideBox.SelectedIndex = !sidePicked ? 0 : c.Faction == "A" ? 1 : 0;
             sideBox.SizeToItems(96);
-            var roleBox = new DarkComboBox { Name = $"roleBox_{c.Name}", Enabled = canEdit, Margin = new Padding(0, 2, 14, 4) };
+            var roleBox = new DarkComboBox { Name = $"roleBox_{c.Name}", Margin = new Padding(0, 2, 14, 4) };
             roleBox.Items.AddRange(["Driver", "Rider", "Clicker"]);
             roleBox.SelectedIndex = c.Role switch { "d" => 0, "c" => 2, _ => 1 };
             roleBox.SizeToItems(96);
 
+            int shownRealm = realmBox.SelectedIndex;
+            realmBox.SelectedIndexChanged += (_, _) =>
+            {
+                if (realmBox.SelectedIndex < 0 || realmBox.SelectedIndex == shownRealm) return;
+                if (realmBox.SelectedItem is not string rt || !ListRules.IsValidRealmType(rt)) return;
+                shownRealm = realmBox.SelectedIndex;
+                _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left behind
+                KeepIfNew();
+                c.ChangeRealm(rt);
+                SaveCharacterEdit();
+            };
             int shownSide = sideBox.SelectedIndex;
             sideBox.SelectedIndexChanged += (_, _) =>
             {
                 if (sideBox.SelectedIndex < 0 || sideBox.SelectedIndex == shownSide) return;
+                string? side = (sideBox.SelectedItem as string) switch { "Horde" => "H", "Alliance" => "A", _ => null };
+                if (side is null) return;
                 shownSide = sideBox.SelectedIndex;
                 _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left on the old side
-                c.ChangeSide(shownSide == 1 ? "A" : "H");
+                KeepIfNew();
+                c.ChangeSide(side);
                 SaveCharacterEdit();
             };
             int shownRole = roleBox.SelectedIndex;
@@ -346,6 +394,7 @@ public sealed class MainWindow : ThemedForm
                 }
                 shownRole = roleBox.SelectedIndex;
                 _engine.Settings.KeepEachCharacterOnce();
+                KeepIfNew();
                 c.ChangeRole(shownRole switch { 0 => "d", 2 => "c", _ => "r" });
                 SaveCharacterEdit();
             };
@@ -361,7 +410,7 @@ public sealed class MainWindow : ThemedForm
             statusTag.Margin = new Padding(0, 3, 0, 3);
 
             _charsTable.Controls.Add(cb, 0, row);
-            _charsTable.Controls.Add(realmTag, 1, row);
+            _charsTable.Controls.Add(realmBox, 1, row);
             _charsTable.Controls.Add(sideBox, 2, row);
             _charsTable.Controls.Add(roleBox, 3, row);
             _charsTable.Controls.Add(statusTag, 4, row);
@@ -369,6 +418,7 @@ public sealed class MainWindow : ThemedForm
             _charStatuses[c.Name] = status;
             _sideBoxes[c.Name] = sideBox;
             _roleBoxes[c.Name] = roleBox;
+            _realmBoxes[c.Name] = realmBox;
             row++;
         }
         _charsTable.RowCount = row;
@@ -413,11 +463,12 @@ public sealed class MainWindow : ThemedForm
             : lastSent;
     }
 
-    private string GetCharacterStatus(CharacterChoice c, bool listMe)
+    private string GetCharacterStatus(CharacterChoice c, bool listMe, bool picked = true)
     {
         bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)) || (c.Ticked && listMe && !c.WasListed);
         if (waitingToSend) return "Waiting to send";
         if (!listMe) return "\"List me\" is off in Wuber";
+        if (!picked || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction)) return "Pick realm type and side";
         if (c.WasListed) return "On the list";
         if (c.TakenOffOnSite && !c.Ticked) return "Taken off on wuber.io. Tick to list again.";
         return "Not on the list";

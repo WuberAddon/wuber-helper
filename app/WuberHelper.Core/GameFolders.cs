@@ -136,6 +136,9 @@ public static class GameFolders
     /// Keeps the first path for each physical file. Players often point several account folders at one shared
     /// folder with junctions, so the same Wuber.lua comes back under several paths. When a file's identity cannot
     /// be read its full path stands in for it (every distinct path is kept), and nothing here throws.
+    /// Two paths only count as one file when their identity matches AND their size and last write time match:
+    /// some drives (network shares, cloud folders, some USB drives) give every file the same identity, and then
+    /// each account folder's own file must still be read.
     /// </summary>
     public static IReadOnlyList<string> OneEntryPerFile(IEnumerable<string> paths, Func<string, string?>? fileIdentity = null)
     {
@@ -147,10 +150,21 @@ public static class GameFolders
             string? id;
             try { id = identityOf(path); }
             catch (Exception) { id = null; }
-            string key = string.IsNullOrEmpty(id) ? "path:" + path : "file:" + id;
+            string key = string.IsNullOrEmpty(id) ? "path:" + path : "file:" + id + "|" + SizeAndTime(path);
             if (seen.Add(key)) kept.Add(path);
         }
         return kept;
+    }
+
+    // Size and last write time; the path itself when they cannot be read, so the file is kept.
+    private static string SizeAndTime(string path)
+    {
+        try
+        {
+            FileInfo fi = new(path);
+            return fi.Exists ? $"{fi.Length}-{fi.LastWriteTimeUtc.Ticks}" : "path:" + path;
+        }
+        catch (Exception) { return "path:" + path; }
     }
 
     /// <summary>
@@ -164,6 +178,8 @@ public static class GameFolders
         {
             using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             if (!GetFileInformationByHandle(fs.SafeFileHandle, out ByHandleFileInformation info)) return null;
+            // A drive that keeps no file numbers gives 0 for every file: that tells nothing.
+            if (info.FileIndexHigh == 0 && info.FileIndexLow == 0) return null;
             return $"{info.VolumeSerialNumber:x8}-{info.FileIndexHigh:x8}{info.FileIndexLow:x8}";
         }
         catch (Exception)
