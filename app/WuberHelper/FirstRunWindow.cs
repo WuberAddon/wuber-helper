@@ -21,6 +21,7 @@ public sealed class FirstRunWindow : ThemedForm
     private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0, 6, 0, 0) };
     private readonly Button _browseButton = new() { Text = "Show me your World of Warcraft folder", Margin = new Padding(0, 8, 0, 0) };
     private readonly TableLayoutPanel _rowsPanel = new() { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 4, Margin = new Padding(0) };
+    private readonly ScrollList _rowsList;
     private readonly List<CharRow> _rows = new();
     private readonly Dictionary<string, DarkCheckBox> _boxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DarkComboBox> _roleBoxes = new(StringComparer.OrdinalIgnoreCase);
@@ -74,7 +75,9 @@ public sealed class FirstRunWindow : ThemedForm
 
         var tableInner = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
         tableInner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        tableInner.Controls.Add(_rowsPanel, 0, 0);
+        _rowsList = new ScrollList(_rowsPanel) { Name = "rowsList" };
+        CharacterList = _rowsList;
+        tableInner.Controls.Add(_rowsList, 0, 0);
         tableInner.Controls.Add(clickerNoteLabel, 0, 1);
         tableInner.Controls.Add(pickNoteLabel, 0, 2);
         _rowsPanel.SizeChanged += (_, _) => UpdateClickerNoteWidth();
@@ -102,7 +105,7 @@ public sealed class FirstRunWindow : ThemedForm
 
     /// <summary>Every character row on screen, top to bottom.</summary>
     internal IReadOnlyList<ShownCharacter> ShownRows => _rows.Select(r => new ShownCharacter(
-        r.Record.Name,
+        CharacterName.Display(r.Record.Name),
         r.Realm is null ? RealmNotListedYet : r.Realm.SelectedItem as string ?? string.Empty,
         r.Faction.SelectedItem as string ?? string.Empty,
         r.Role.SelectedItem as string ?? string.Empty,
@@ -122,6 +125,7 @@ public sealed class FirstRunWindow : ThemedForm
 
     private void Populate()
     {
+        IDisposable rebuilding = _rowsList.Rebuild();
         _rowsPanel.Controls.Clear();
         _rows.Clear();
         _boxes.Clear();
@@ -152,9 +156,10 @@ public sealed class FirstRunWindow : ThemedForm
             bool unknownRealm = ch.RealmType == AccountSnapshot.UnknownRealmType;
             // A realm type the game named but the list does not carry yet (RP-PvP): that is certain, not a guess.
             bool unsupportedRealm = !unknownRealm && !ListRules.IsValidRealmType(ch.RealmType);
+            string shownName = CharacterName.Display(ch.Name);
             var cb = new DarkCheckBox
             {
-                Text = ch.ListMe ? ch.Name : $"{ch.Name} (\"List me\" is off in Wuber)",
+                Text = ch.ListMe ? shownName : $"{shownName} (\"List me\" is off in Wuber)",
                 Enabled = ch.ListMe && !unsupportedRealm,
                 Checked = ch.ListMe && !unsupportedRealm && ch.WasDriver && !ch.IsCrew,
                 Margin = new Padding(0, 4, 14, 4)
@@ -197,7 +202,7 @@ public sealed class FirstRunWindow : ThemedForm
                 if (reverting) return;
                 if (cb.Checked && role.SelectedIndex == 2)
                 {
-                    using var dlg = new ClickerConfirmDialog(ch.Name);
+                    using var dlg = new ClickerConfirmDialog(shownName);
                     if (!_showClickerConfirm(dlg))
                     {
                         reverting = true;
@@ -211,7 +216,7 @@ public sealed class FirstRunWindow : ThemedForm
                 if (reverting) return;
                 if (cb.Checked && role.SelectedIndex == 2)
                 {
-                    using var dlg = new ClickerConfirmDialog(ch.Name);
+                    using var dlg = new ClickerConfirmDialog(shownName);
                     if (!_showClickerConfirm(dlg))
                     {
                         reverting = true;
@@ -234,6 +239,7 @@ public sealed class FirstRunWindow : ThemedForm
             if (realmBox is not null) _realmBoxes[ch.Name] = realmBox;
             rowIdx++;
         }
+        rebuilding.Dispose();
         joinButton.Enabled = _rows.Count > 0;
         UpdateClickerNoteWidth();
     }
@@ -267,7 +273,7 @@ public sealed class FirstRunWindow : ThemedForm
         // A ticked character needs its realm type and side: the Helper does not guess them.
         List<string> missing = _rows
             .Where(r => r.Record.ListMe && r.Tick.Checked && (PickedRealm(r) is null || PickedSide(r) is null))
-            .Select(r => r.Record.Name).ToList();
+            .Select(r => CharacterName.Display(r.Record.Name)).ToList();
         if (missing.Count > 0)
         {
             pickNoteLabel.Text = $"Pick the realm type and Horde or Alliance for {string.Join(", ", missing)}, then press Join again.";

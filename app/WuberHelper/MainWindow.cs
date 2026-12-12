@@ -17,6 +17,7 @@ public sealed class MainWindow : ThemedForm
     private readonly PictureBox _headerLogo = new() { Name = "headerLogo", Image = WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png"), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(HeaderLogoLogicalPx, HeaderLogoLogicalPx), Margin = new Padding(0, 0, 12, 0), Anchor = AnchorStyles.Left };
     private readonly Label _gameLabel = new() { AutoSize = true, ForeColor = WuberTheme.Muted, Margin = new Padding(0) };
     private readonly TableLayoutPanel _charsTable = new() { Name = "charsTable", AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 5, Margin = new Padding(0) };
+    private readonly ScrollList _charsList;
     private readonly Dictionary<string, DarkCheckBox> _charBoxes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _charStatuses = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DarkComboBox> _sideBoxes = new(StringComparer.OrdinalIgnoreCase);
@@ -125,7 +126,9 @@ public sealed class MainWindow : ThemedForm
 
         var charsInner = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(0) };
         charsInner.Controls.Add(WuberTheme.Eyebrow("YOUR CHARACTERS"), 0, 0);
-        charsInner.Controls.Add(_charsTable, 0, 1);
+        _charsList = new ScrollList(_charsTable) { Name = "charsList" };
+        CharacterList = _charsList;
+        charsInner.Controls.Add(_charsList, 0, 1);
         charsInner.Controls.Add(clickerNoteLabel, 0, 2);
         _charsTable.SizeChanged += (_, _) =>
         {
@@ -248,6 +251,7 @@ public sealed class MainWindow : ThemedForm
             var key = (rec.Name.ToLowerInvariant(), rec.RealmType);
             listMeMap[key] = listMeMap.TryGetValue(key, out bool prev) ? prev && rec.ListMe : rec.ListMe;
         }
+        IDisposable rebuilding = _charsList.Rebuild();
         _charsTable.Controls.Clear();
         _charsTable.ColumnStyles.Clear();
         _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -322,14 +326,15 @@ public sealed class MainWindow : ThemedForm
                 if (newChars.Remove(c)) _engine.Settings.Characters.Add(c);
             }
 
-            var cb = new DarkCheckBox { Text = c.Name, Enabled = listMe && (picked || c.Ticked), Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
+            string shownName = CharacterName.Display(c.Name);
+            var cb = new DarkCheckBox { Text = shownName, Enabled = listMe && (picked || c.Ticked), Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
             bool reverting = false;
             cb.CheckedChanged += async (_, _) =>
             {
                 if (reverting) return;
                 if (cb.Checked && c.Role == "c")
                 {
-                    using var dlg = new ClickerConfirmDialog(c.Name);
+                    using var dlg = new ClickerConfirmDialog(shownName);
                     if (!_showClickerConfirm(dlg))
                     {
                         reverting = true;
@@ -394,7 +399,7 @@ public sealed class MainWindow : ThemedForm
                 if (revertingRole || roleBox.SelectedIndex < 0 || roleBox.SelectedIndex == shownRole) return;
                 if (roleBox.SelectedIndex == 2 && cb.Checked)
                 {
-                    using var dlg = new ClickerConfirmDialog(c.Name);
+                    using var dlg = new ClickerConfirmDialog(shownName);
                     if (!_showClickerConfirm(dlg))
                     {
                         revertingRole = true;
@@ -430,11 +435,12 @@ public sealed class MainWindow : ThemedForm
             _sideBoxes[c.Name] = sideBox;
             _roleBoxes[c.Name] = roleBox;
             _realmBoxes[c.Name] = realmBox;
-            _shownRows.Add(new ShownCharacter(c.Name, realmBox.SelectedItem as string ?? string.Empty, sideBox.SelectedItem as string ?? string.Empty,
+            _shownRows.Add(new ShownCharacter(shownName, realmBox.SelectedItem as string ?? string.Empty, sideBox.SelectedItem as string ?? string.Empty,
                 roleBox.SelectedItem as string ?? string.Empty, cb.Enabled, cb.Checked, status));
             row++;
         }
         _charsTable.RowCount = row;
+        rebuilding.Dispose();
 
         int totalNames = 0;
         List<string> listLines;

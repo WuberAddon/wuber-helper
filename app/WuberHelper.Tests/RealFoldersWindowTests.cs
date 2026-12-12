@@ -305,7 +305,7 @@ public sealed class RealFoldersWindowTests
                 tree.Account("12345#1", SavedLua.Text([new SavedChar("ivo brightwater", "EU-PvE", Drive: true), new SavedChar("lena duskmoor")]));
                 typeof(Form).GetMethod("OnActivated", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(before, [EventArgs.Empty]);
                 Application.DoEvents();
-                Assert.Equal(["ivo brightwater", "lena duskmoor"], before.ShownRows.Select(r => r.Name).ToArray());
+                Assert.Equal(["Ivo Brightwater", "Lena Duskmoor"], before.ShownRows.Select(r => r.Name).ToArray());
                 Assert.True(before.joinButton.Enabled);
             }
 
@@ -313,7 +313,7 @@ public sealed class RealFoldersWindowTests
             tree.Account("12345#2", SavedLua.Text([new SavedChar("oren ashfield", "US-PvP", Drive: true)]));
             using var again = new FirstRunWindow(helper.Engine);
             ShowOffScreen(again);
-            Assert.Equal(["ivo brightwater", "lena duskmoor", "oren ashfield"], again.ShownRows.Select(r => r.Name).ToArray());
+            Assert.Equal(["Ivo Brightwater", "Lena Duskmoor", "Oren Ashfield"], again.ShownRows.Select(r => r.Name).ToArray());
             Assert.Equal("Game folder found. Wuber 2.6.4 found. Characters from 2 of 2 account folders.", again.GameLineText);
         });
     }
@@ -329,14 +329,14 @@ public sealed class RealFoldersWindowTests
             helper.Settings.Characters.Add(new CharacterChoice { Name = "ivo brightwater", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
             using var main = new MainWindow(helper.Engine, new NoStartup());
             ShowOffScreen(main);
-            Assert.Equal(["ivo brightwater"], main.ShownRows.Select(r => r.Name).ToArray());
+            Assert.Equal(["Ivo Brightwater"], main.ShownRows.Select(r => r.Name).ToArray());
 
             // A second subscription is played for the first time while the Helper keeps running.
             tree.Account("12345#2", SavedLua.Text([new SavedChar("oren ashfield", "US-PvP", Drive: true), new SavedChar("ivo brightwater", "EU-PvE", Drive: true)]));
             main.RefreshView();
             Application.DoEvents();
 
-            Assert.Equal(["ivo brightwater", "oren ashfield"], main.ShownRows.Select(r => r.Name).ToArray());
+            Assert.Equal(["Ivo Brightwater", "Oren Ashfield"], main.ShownRows.Select(r => r.Name).ToArray());
             ShownCharacter oren = Row(main.ShownRows, "oren ashfield");
             Assert.Equal(("US-PvP", FirstRunWindow.PickSide, "Driver", false), (oren.RealmText, oren.SideText, oren.RoleText, oren.Ticked));
             Assert.Equal(2, helper.Engine.GameInfo.SavedFiles.Count);
@@ -362,7 +362,7 @@ public sealed class RealFoldersWindowTests
             ShowOffScreen(again);
 
             Assert.Equal("Game folder found. Wuber 2.6.4 found.", again.GameLineText);
-            Assert.Equal(["ivo brightwater"], again.ShownRows.Select(r => r.Name).ToArray());
+            Assert.Equal(["Ivo Brightwater"], again.ShownRows.Select(r => r.Name).ToArray());
         });
     }
 

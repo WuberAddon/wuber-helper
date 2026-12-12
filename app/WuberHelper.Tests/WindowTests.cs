@@ -596,7 +596,9 @@ public sealed class WindowTests
             string who = DescribeControl(c);
             Assert.True(c.Left >= 0 && c.Top >= 0, $"Control '{who}' starts outside parent ({c.Left},{c.Top})");
             Assert.True(c.Right <= container.ClientSize.Width + 1, $"Control '{who}' right {c.Right} exceeds parent width {container.ClientSize.Width}");
-            Assert.True(c.Bottom <= container.ClientSize.Height + 1, $"Control '{who}' bottom {c.Bottom} exceeds parent height {container.ClientSize.Height}");
+            // Rows below a scrolling list's edge are reached by scrolling: where this PC's screen is small, that is right.
+            if (container is not ScrollList)
+                Assert.True(c.Bottom <= container.ClientSize.Height + 1, $"Control '{who}' bottom {c.Bottom} exceeds parent height {container.ClientSize.Height}");
 
             if (c is Label lbl && !string.IsNullOrEmpty(lbl.Text))
             {
