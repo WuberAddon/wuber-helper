@@ -94,14 +94,29 @@ public sealed class ScrollAndCapitalsTests
 
     private static Rectangle OnScreen(Control c) => c.RectangleToScreen(c.ClientRectangle);
 
+    /// <summary>The window's whole content, at the size it was laid out.</summary>
+    private static Control Shell(Form form) => All(form).Single(c => c.Name == "windowShell");
+
+    // Windows will not make a window taller than this PC's own screen. Where that screen is smaller than the one the
+    // test pretends to have (a build server), the window itself is cut and only its content can be measured.
+    private static bool CutByThisPcsScreen(Form form) => form.Height < Shell(form).Height;
+
+    private static void AssertFits(Form form, Rectangle area)
+    {
+        Assert.True(Shell(form).Height <= area.Height, Measure(form, area));
+        if (!CutByThisPcsScreen(form)) Assert.True(area.Contains(form.Bounds), Measure(form, area));
+    }
+
     private static void AssertInView(Rectangle area, params Control[] controls)
     {
         foreach (Control c in controls)
         {
+            Form form = c.FindForm()!;
+            Control outermost = CutByThisPcsScreen(form) ? Shell(form) : form;
             Assert.True(c.Visible, c.Name + " is hidden");
-            Assert.True(area.Contains(OnScreen(c)), $"{c.Name} '{c.Text}' at {OnScreen(c)} is off the screen {area} :: {Measure(c.FindForm()!, area)}");
-            for (Control? p = c.Parent; p is not null; p = p.Parent)
-                Assert.True(OnScreen(p).Contains(OnScreen(c)), $"{c.Name} '{c.Text}' is cut off by {p.GetType().Name}");
+            if (outermost == form) Assert.True(area.Contains(OnScreen(c)), $"{c.Name} '{c.Text}' is off the screen :: {Measure(form, area)}");
+            for (Control? p = c.Parent; p is not null; p = p == outermost ? null : p.Parent)
+                Assert.True(OnScreen(p).Contains(OnScreen(c)), $"{c.Name} '{c.Text}' is cut off by {p.GetType().Name} :: {Measure(form, area)}");
         }
     }
 
@@ -127,8 +142,7 @@ public sealed class ScrollAndCapitalsTests
             using var form = new FirstRunWindow(WithCharacters(40));
             Rectangle area = Open(form, scaled);
 
-            Assert.True(area.Contains(form.Bounds), Measure(form, area));
-            Assert.True(area.Contains(form.Bounds), Measure(form, area));
+            AssertFits(form, area);
             AssertInView(area, form.joinButton, form.closeButton, form.minimiseButton);
             AssertLastRowCanBeReached(List(form), form.GetCharacterCheckBox("mia " + Surname(39))!);
             AssertInView(area, form.joinButton);
@@ -145,7 +159,7 @@ public sealed class ScrollAndCapitalsTests
             using var form = new MainWindow(WithCharacters(40), new NoStartup());
             Rectangle area = Open(form, scaled);
 
-            Assert.True(area.Contains(form.Bounds), Measure(form, area));
+            AssertFits(form, area);
             AssertInView(area, form.pauseButton, form.forgetButton, form.websiteButton, form.seeSentButton, form.closeButton);
             form.RefreshView(); // rows built after the scaling, as every later redraw builds them
             Application.DoEvents();
