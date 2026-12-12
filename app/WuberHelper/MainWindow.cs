@@ -239,6 +239,9 @@ public sealed class MainWindow : ThemedForm
         GameInstallInfo g = _engine.GameInfo;
         _gameLabel.Text = g.Found ? $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ") : "Game folder not found.";
 
+        // What the saved files now say about a character the player has not placed yet (realm type, side) is filled in.
+        if (_engine.Settings.FillFromFiles(fileChars)) _engine.SaveSettings();
+
         var listMeMap = new Dictionary<(string Name, string Realm), bool>();
         foreach (CharacterRecord rec in fileChars)
         {
@@ -273,7 +276,8 @@ public sealed class MainWindow : ThemedForm
         // A character saved twice by an older version (account folders that were junctions) still shows once.
         List<CharacterChoice> shownChars = CharacterMerge.DistinctChoices(_engine.Settings.Characters);
         // Characters in a saved file that setup did not list (another account folder, a new character): shown unticked
-        // with nothing picked, and saved once the player picks something for them.
+        // with what the file says about them (realm type, side) and nothing else picked, and saved once the player
+        // picks or ticks something for them.
         var savedNames = new HashSet<string>(_engine.Settings.Characters.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
         var newChars = new HashSet<CharacterChoice>();
         foreach (CharacterRecord rec in fileChars)
@@ -285,7 +289,7 @@ public sealed class MainWindow : ThemedForm
             {
                 Name = rec.Name,
                 Realm = known ? rec.RealmType : string.Empty,
-                Faction = string.Empty,
+                Faction = rec.Faction ?? string.Empty,
                 Role = rec.WasDriver && !rec.IsCrew ? "d" : "r",
                 LastKnownListMe = rec.ListMe
             };
@@ -334,6 +338,7 @@ public sealed class MainWindow : ThemedForm
                         return;
                     }
                 }
+                KeepIfNew(); // a character whose realm type and side the file says can be ticked with nothing picked by hand
                 c.Ticked = cb.Checked;
                 if (cb.Checked) _engine.Settings.PendingForget = false;
                 c.PendingOff = !cb.Checked && (c.WasListed || c.SentUnconfirmed || c.PendingOff);

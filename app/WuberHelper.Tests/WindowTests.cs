@@ -260,7 +260,7 @@ public sealed class WindowTests
     }
 
     [Fact]
-    public void FirstRun_SideIsNeverPreselected_AndNamedRealmTypeCanBeCorrected()
+    public void FirstRun_SideTheFileDoesNotSay_IsNotPreselected_AndNamedRealmTypeCanBeCorrected()
     {
         RunSta(() =>
         {
