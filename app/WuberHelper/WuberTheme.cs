@@ -225,6 +225,23 @@ internal sealed class DarkComboBox : ComboBox
 
     internal void InvokeWndProcForTest(ref Message m) => WndProc(ref m);
 
+    internal void InvokeMouseWheelForTest(MouseEventArgs e) => OnMouseWheel(e);
+
+    // In a list that scrolls, the wheel moves the list. Left to Windows, it would change the pick in a closed box that
+    // still has the focus.
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        ScrollList? list = null;
+        for (Control? p = Parent; p is not null && list is null; p = p.Parent) list = p as ScrollList;
+        if (!DroppedDown && list is { Scrolls: true })
+        {
+            if (e is HandledMouseEventArgs handled) handled.Handled = true;
+            list.ScrollByWheel(e.Delta);
+            return;
+        }
+        base.OnMouseWheel(e);
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x000F && m.WParam != IntPtr.Zero)
@@ -603,6 +620,73 @@ public class ThemedForm : Form
 
     public bool PaintsSquareBorder { get; private set; } = true;
 
+    // A window with a list of characters names it here: the list is what gives way when the screen is not tall enough.
+    private protected ScrollList? CharacterList;
+    private Rectangle? _workingAreaForTest;
+    private bool _fittingScreen;
+
+    /// <summary>The part of the screen the window has to fit in (the screen less the taskbar).</summary>
+    private Rectangle WorkingArea => _workingAreaForTest ?? Screen.FromControl(this).WorkingArea;
+
+    internal void SetWorkingAreaForTest(Rectangle area)
+    {
+        _workingAreaForTest = area;
+        FitToScreen(keepOnScreen: true);
+    }
+
+    /// <summary>
+    /// Limits the character list so that the whole window, buttons included, fits the screen; then, if the window's
+    /// bottom edge is below the screen, moves it up.
+    /// </summary>
+    private void FitToScreen(bool keepOnScreen)
+    {
+        if (_fittingScreen || CharacterList is null || !IsHandleCreated || WindowState != FormWindowState.Normal) return;
+        _fittingScreen = true;
+        try
+        {
+            Rectangle area = WorkingArea;
+            // Twice: a shorter list gets a scroll bar, which can change how the lines around it wrap.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int aroundTheList = _shell.Height + Padding.Vertical - CharacterList.Height;
+                int room = area.Height - aroundTheList;
+                CharacterList.MaxViewHeight = Math.Max(WuberTheme.LogicalToDevicePx(96, DeviceDpi), room);
+            }
+            int height = _shell.Height + Padding.Vertical;
+            int width = _shell.Width + Padding.Horizontal;
+            ClientSize = new Size(width, height);
+            if (keepOnScreen && Bounds.Right > area.Left && Bounds.Left < area.Right && Bounds.Bottom > area.Bottom)
+                Top = Math.Max(area.Top, area.Bottom - Height);
+        }
+        finally { _fittingScreen = false; }
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        FitToScreen(keepOnScreen: false);
+    }
+
+    // Back from the tray or the taskbar: the screen may have changed while it was away.
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        FitToScreen(keepOnScreen: false);
+    }
+
+    // After a drag: it may be on another screen now, taller or shorter than the last.
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        FitToScreen(keepOnScreen: false);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        FitToScreen(keepOnScreen: false);
+    }
+
     internal void EnableManagedDragForTest(bool enabled) => _useManagedDragForTest = enabled;
     internal void SetDwmAttributeSetterForTest(DwmAttributeSetter setter) => _setDwmAttribute = setter;
 
@@ -761,7 +845,12 @@ public class ThemedForm : Form
         _shell.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _shell.Controls.Add(TitleBar, 0, 0);
         _shell.Controls.Add(ContentHost, 0, 1);
-        _shell.SizeChanged += (_, _) => EnsureClientFitsShell();
+        _shell.SizeChanged += (_, _) =>
+        {
+            if (_fittingScreen) return;
+            EnsureClientFitsShell();
+            FitToScreen(keepOnScreen: true);
+        };
         Controls.Add(_shell);
     }
 
@@ -843,6 +932,7 @@ public class ThemedForm : Form
     {
         base.OnShown(e);
         EnsureClientFitsShell();
+        FitToScreen(keepOnScreen: true);
     }
 
     protected override void WndProc(ref Message m)
