@@ -81,6 +81,13 @@ public sealed class ScrollAndCapitalsTests
         return area;
     }
 
+    private static string Measure(Form form, Rectangle area)
+    {
+        ScrollList list = List(form);
+        return $"screen {area} real {System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea} window {form.Bounds} list {list.Size} cap {list.MaxViewHeight} :: "
+            + string.Join("; ", All(form).Where(c => c is CardPanel || c.Name == "windowShell" || c is Button).Select(c => $"{c.GetType().Name} {c.Name} {c.Bounds}"));
+    }
+
     private static IEnumerable<Control> All(Control root) => root.Controls.Cast<Control>().SelectMany(c => All(c).Prepend(c));
 
     private static ScrollList List(Form form) => All(form).OfType<ScrollList>().Single();
@@ -120,7 +127,8 @@ public sealed class ScrollAndCapitalsTests
             using var form = new FirstRunWindow(WithCharacters(40));
             Rectangle area = Open(form, scaled);
 
-            Assert.True(area.Contains(form.Bounds), $"window {form.Bounds} does not fit {area}");
+            Assert.True(area.Contains(form.Bounds), Measure(form, area));
+            Assert.True(area.Contains(form.Bounds), Measure(form, area));
             AssertInView(area, form.joinButton, form.closeButton, form.minimiseButton);
             AssertLastRowCanBeReached(List(form), form.GetCharacterCheckBox("mia " + Surname(39))!);
             AssertInView(area, form.joinButton);
@@ -137,7 +145,7 @@ public sealed class ScrollAndCapitalsTests
             using var form = new MainWindow(WithCharacters(40), new NoStartup());
             Rectangle area = Open(form, scaled);
 
-            Assert.True(area.Contains(form.Bounds), $"window {form.Bounds} does not fit {area}");
+            Assert.True(area.Contains(form.Bounds), Measure(form, area));
             AssertInView(area, form.pauseButton, form.forgetButton, form.websiteButton, form.seeSentButton, form.closeButton);
             form.RefreshView(); // rows built after the scaling, as every later redraw builds them
             Application.DoEvents();
