@@ -77,9 +77,27 @@ public sealed class ListClient : IDisposable
                 if (!item[2].TryGetInt64(out long heard) || heard < 0 || !item[3].TryGetInt32(out int place) || place < 0) continue;
                 entries.Add(new ListEntry(name!, role!, heard, place));
             }
-            return new RealmList(1, made, expectedRealm, expectedFaction, entries, ParseHours(root, entries));
+            return new RealmList(1, made, expectedRealm, expectedFaction, entries, ParseHours(root, entries), ParseChannels(root));
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>The list's "channels" key: { live, dead[], made }. Anything but channel names is left out.</summary>
+    private static ChannelNews? ParseChannels(JsonElement root)
+    {
+        if (!root.TryGetProperty("channels", out JsonElement cEl) || cEl.ValueKind != JsonValueKind.Object) return null;
+        if (!cEl.TryGetProperty("made", out JsonElement mEl) || mEl.ValueKind != JsonValueKind.Number || !mEl.TryGetInt64(out long made) || made < 0) return null;
+        string? live = cEl.TryGetProperty("live", out JsonElement lEl) && lEl.ValueKind == JsonValueKind.String && ChannelNames.IsValid(lEl.GetString()) ? lEl.GetString() : null;
+        List<string> dead = new();
+        if (cEl.TryGetProperty("dead", out JsonElement dEl) && dEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in dEl.EnumerateArray())
+            {
+                if (dead.Count >= ChannelNames.MaxDead) break;
+                if (item.ValueKind == JsonValueKind.String && ChannelNames.IsValid(item.GetString())) dead.Add(item.GetString()!);
+            }
+        }
+        return live is not null || dead.Count > 0 ? new ChannelNews(live, dead, made) : null;
     }
 
     /// <summary>Usual hours from the list's "hours" key: only for drivers in the list, only well-formed codes.</summary>

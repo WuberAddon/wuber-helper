@@ -9,7 +9,7 @@ public sealed record ListEntry(string Name, string Role, long LastHeard, int Pla
 /// One list file. Hours: for listed drivers only, 6 hex digits (bit h = usually on during UTC hour h)
 /// and "L" after them for a long session in the last two weeks; kept apart from the v1 entries so those stay as they were.
 /// </summary>
-public sealed record RealmList(int V, long Made, string Realm, string Faction, IReadOnlyList<ListEntry> Names, IReadOnlyDictionary<string, string>? Hours = null);
+public sealed record RealmList(int V, long Made, string Realm, string Faction, IReadOnlyList<ListEntry> Names, IReadOnlyDictionary<string, string>? Hours = null, ChannelNews? Channels = null);
 
 public static partial class HoursCode
 {
@@ -26,7 +26,8 @@ public sealed record PayloadChar(
     [property: JsonPropertyName("relist"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Relist = false);
 public sealed record PayloadOff([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction);
 public sealed record PayloadSeen([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("place")] int Place);
-public sealed record SendPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("chars")] IReadOnlyList<PayloadChar> Chars, [property: JsonPropertyName("off")] IReadOnlyList<PayloadOff> Off, [property: JsonPropertyName("seen")] IReadOnlyList<PayloadSeen> Seen);
+public sealed record SendPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("chars")] IReadOnlyList<PayloadChar> Chars, [property: JsonPropertyName("off")] IReadOnlyList<PayloadOff> Off, [property: JsonPropertyName("seen")] IReadOnlyList<PayloadSeen> Seen,
+    [property: JsonPropertyName("channels"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PayloadChannel>? Channels = null);
 public sealed record ForgetPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install);
 
 public sealed record FeedbackPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("id")] string Id, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("ver")] string Ver, [property: JsonPropertyName("text")] string Text);
@@ -35,10 +36,14 @@ public static class PayloadBuilder
 {
     public const int MaxChars = 50, MaxSeen = 200, MaxPayloadBytes = 16 * 1024;
 
-    public static SendPayload Build(AccountSnapshot snapshot, HelperSettings settings, IReadOnlyDictionary<(string Realm, string Faction), RealmList> heldLists) =>
-        Build([snapshot], settings, heldLists);
+    /// <summary>A saved file older than this says nothing about which channels work now.</summary>
+    private static readonly TimeSpan ChannelFileAge = TimeSpan.FromHours(6);
+    private static readonly TimeSpan ChannelLiveAge = TimeSpan.FromHours(24);
 
-    public static SendPayload Build(IEnumerable<AccountSnapshot> snapshots, HelperSettings settings, IReadOnlyDictionary<(string Realm, string Faction), RealmList> heldLists)
+    public static SendPayload Build(AccountSnapshot snapshot, HelperSettings settings, IReadOnlyDictionary<(string Realm, string Faction), RealmList> heldLists, DateTimeOffset? now = null) =>
+        Build([snapshot], settings, heldLists, now);
+
+    public static SendPayload Build(IEnumerable<AccountSnapshot> snapshots, HelperSettings settings, IReadOnlyDictionary<(string Realm, string Faction), RealmList> heldLists, DateTimeOffset? now = null)
     {
         List<AccountSnapshot> snapList = snapshots.ToList();
         Dictionary<(string Name, string Realm), bool> listMeByChar = new();
@@ -120,7 +125,30 @@ public static class PayloadBuilder
             var k = (s.Name.ToLowerInvariant(), s.RealmType, match.Faction);
             if (!seenMap.TryGetValue(k, out PayloadSeen? prev) || s.At > prev.At) seenMap[k] = new(match.Name, s.RealmType, match.Faction, s.At, 0);
         }
-        return new(1, settings.Install, chars, off, seenMap.Values.OrderByDescending(x => x.At).ThenBy(x => x.Name, StringComparer.Ordinal).Take(MaxSeen).ToList());
+        return new(1, settings.Install, chars, off, seenMap.Values.OrderByDescending(x => x.At).ThenBy(x => x.Name, StringComparer.Ordinal).Take(MaxSeen).ToList(),
+            Channels(snapList, chars, now ?? DateTimeOffset.UtcNow));
+    }
+
+    // Only for the realm type and side of characters that are listed with this send; two accounts are joined.
+    private static List<PayloadChannel>? Channels(List<AccountSnapshot> snapshots, List<PayloadChar> chars, DateTimeOffset now)
+    {
+        List<ChannelWorld> recent = snapshots
+            .Where(s => s.WrittenAtUtc is DateTime at && now.UtcDateTime - at <= ChannelFileAge)
+            .SelectMany(s => s.Channels).ToList();
+        long oldest = (now - ChannelLiveAge).ToUnixTimeSeconds();
+        List<PayloadChannel> result = new();
+        foreach ((string realm, string faction) in chars.Select(c => (c.Realm, c.Faction)).Distinct().Take(ChannelNames.MaxWorlds))
+        {
+            List<ChannelWorld> here = recent.Where(w => w.Realm == realm && w.Faction == faction).ToList();
+            string? live = here.Where(w => w.Live is not null && w.LiveAt >= oldest).OrderByDescending(w => w.LiveAt).FirstOrDefault()?.Live;
+            List<string> dead = here.SelectMany(w => w.Dead)
+                .GroupBy(d => d.Name.ToLowerInvariant())
+                .Where(g => !string.Equals(g.Key, live, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(g => g.Max(d => d.At)).ThenBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => g.Key).Take(ChannelNames.MaxDead).ToList();
+            if (live is not null || dead.Count > 0) result.Add(new PayloadChannel(realm, faction, live, dead));
+        }
+        return result.Count > 0 ? result : null;
     }
 
     public static (SendPayload Fitted, string Json) FitAndSerialize(SendPayload payload)
@@ -128,7 +156,7 @@ public static class PayloadBuilder
         List<PayloadOff> off = new();
         List<PayloadChar> chars = new();
         List<PayloadSeen> seen = new();
-        SendPayload current = payload with { Off = off, Chars = chars, Seen = seen };
+        SendPayload current = payload with { Off = off, Chars = chars, Seen = seen, Channels = null };
         string json = JsonSerializer.Serialize(current);
 
         foreach (PayloadOff o in payload.Off)
@@ -144,6 +172,12 @@ public static class PayloadBuilder
             string candidate = JsonSerializer.Serialize(current);
             if (Encoding.UTF8.GetByteCount(candidate) <= MaxPayloadBytes) json = candidate;
             else { chars.RemoveAt(chars.Count - 1); return (current, json); }
+        }
+        if (payload.Channels is not null)
+        {
+            SendPayload with = current with { Channels = payload.Channels };
+            string candidate = JsonSerializer.Serialize(with);
+            if (Encoding.UTF8.GetByteCount(candidate) <= MaxPayloadBytes) (current, json) = (with, candidate);
         }
         foreach (PayloadSeen s in payload.Seen)
         {

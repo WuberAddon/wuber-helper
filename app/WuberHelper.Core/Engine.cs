@@ -93,7 +93,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                 }
             }
         }
-        (SendPayload payload, string json) = PayloadBuilder.FitAndSerialize(PayloadBuilder.Build(snapList, settings, _heldLists));
+        (SendPayload payload, string json) = PayloadBuilder.FitAndSerialize(PayloadBuilder.Build(snapList, settings, _heldLists, _clock()));
         var sentSet = payload.Chars.Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
         var offSet = payload.Off.Select(o => (o.Name.ToLowerInvariant(), o.Realm, o.Faction)).ToHashSet();
         foreach (CharacterChoice ch in settings.Characters)

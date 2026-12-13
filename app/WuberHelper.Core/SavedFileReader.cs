@@ -152,7 +152,41 @@ public static class SavedFileReader
             }
         }
 
-        return new AccountSnapshot(accountName, accountRuleset, characters, sightings, feedback);
+        return new AccountSnapshot(accountName, accountRuleset, characters, sightings, feedback) { Channels = ReadChannelWorlds(db) };
+    }
+
+    // WuberDB.chanCycle.worlds["<realm type>|<H or A>"]; anything else (none, or one list for the whole account) is nothing.
+    private static List<ChannelWorld> ReadChannelWorlds(Dictionary<string, object?> db)
+    {
+        List<ChannelWorld> result = new();
+        if (!db.TryGetValue("chanCycle", out object? cycleObj) || cycleObj is not Dictionary<string, object?> cycle
+            || !cycle.TryGetValue("worlds", out object? worldsObj) || worldsObj is not Dictionary<string, object?> worlds)
+        {
+            return result;
+        }
+        foreach ((string key, object? val) in worlds)
+        {
+            string[] parts = key.Split('|');
+            if (val is not Dictionary<string, object?> world || parts.Length != 2
+                || !ListRules.IsValidRealmType(parts[0]) || !ListRules.IsValidFaction(parts[1]))
+            {
+                continue;
+            }
+            string? live = world.TryGetValue("live", out object? liveObj) && liveObj is string l && ChannelNames.IsValid(l) ? l : null;
+            long liveAt = world.TryGetValue("liveAt", out object? atObj) && atObj is double at && double.IsFinite(at) && at > 0 ? (long)at : 0;
+            List<DeadChannel> dead = new();
+            if (world.TryGetValue("dead", out object? deadObj) && deadObj is Dictionary<string, object?> names)
+            {
+                foreach ((string name, object? when) in names)
+                {
+                    if (ChannelNames.IsValid(name) && when is double t && double.IsFinite(t)) dead.Add(new DeadChannel(name, (long)t));
+                }
+            }
+            if (live is null && dead.Count == 0) continue;
+            result.Add(new ChannelWorld(parts[0], parts[1], live, liveAt,
+                dead.OrderByDescending(d => d.At).ThenBy(d => d.Name, StringComparer.Ordinal).ToList()));
+        }
+        return result;
     }
 
     private sealed class LuaParseException(string message) : Exception(message);
@@ -409,7 +443,7 @@ public static class SavedFileReader
                 if (!hasKey) key = (nextIndex++).ToString(CultureInfo.InvariantCulture);
 
                 Skip();
-                bool keepChild = keep && (!isWuberDbRoot || key is "ruleset" or "chars" or "seenDrivers" or "feedback");
+                bool keepChild = keep && (!isWuberDbRoot || key is "ruleset" or "chars" or "seenDrivers" or "feedback" or "chanCycle");
                 object? val = ReadValue(depth + 1, keepChild, isWuberDbRoot: false);
                 if (keepChild && key is not null && val is not null) dict![key] = val;
 

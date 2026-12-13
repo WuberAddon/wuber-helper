@@ -48,6 +48,7 @@ public sealed record AccountSnapshot(
     public IReadOnlyList<FeedbackMessage> Feedback { get; init; } = Feedback ?? Array.Empty<FeedbackMessage>();
     /// <summary>When the saved file this was read from was last written (UTC); null when not known.</summary>
     public DateTime? WrittenAtUtc { get; init; }
+    public IReadOnlyList<ChannelWorld> Channels { get; init; } = Array.Empty<ChannelWorld>();
     public const string UnknownRealmType = "unknown";
 }
 
