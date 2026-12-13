@@ -3,17 +3,18 @@ namespace WuberHelper.Core;
 public enum PollAction { None, RefreshLists, SyncRemovals }
 
 /// <summary>
-/// Decides what the tray timer does. Lists are polled every minute while the game is running, at once when the game
+/// Decides what the tray timer does. Lists are polled every 15 minutes while the game is running, at once when the game
 /// starts (so the game reads a fresh list at login), and every three hours while it is closed (so the list is never
 /// days old). Only the names in the process list are looked at, never the game itself.
 /// A removal that has not reached the service yet is retried whether the game is running or not.
 /// </summary>
 public sealed class PollSchedule(DateTimeOffset start)
 {
-    // A new name arrives within about a minute, at 60 requests per player-hour, which keeps the service's
-    // request count low. An unchanged list answers 304 with no body.
-    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
-    public static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(5);
+    // The game reads the list only at login or /reload, so asking often buys little and the service's free plan
+    // counts every request: 4 per player-hour. An unchanged list answers 304 with no body.
+    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
+    /// <summary>The first wait after a failed poll; each further failure doubles it, up to Interval.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(1);
     public static readonly TimeSpan RemovalRetry = TimeSpan.FromMinutes(15);
     /// <summary>How often the process list is read to notice the game starting.</summary>
     public static readonly TimeSpan GameCheckEvery = TimeSpan.FromSeconds(5);
@@ -60,11 +61,11 @@ public sealed class PollSchedule(DateTimeOffset start)
         return PollAction.RefreshLists;
     }
 
-    /// <summary>Doubles the wait after each failed poll, up to MaxBackoff; a success resets it.</summary>
+    /// <summary>A failed poll is tried again sooner, doubling up to Interval; a success resets it.</summary>
     public void Report(DateTimeOffset now, bool ok)
     {
         _failures = ok ? 0 : Math.Min(_failures + 1, 10);
-        double seconds = Math.Min(Interval.TotalSeconds * Math.Pow(2, _failures), MaxBackoff.TotalSeconds);
+        double seconds = _failures == 0 ? Interval.TotalSeconds : Math.Min(RetryAfter.TotalSeconds * Math.Pow(2, _failures - 1), Interval.TotalSeconds);
         _nextPoll = now + TimeSpan.FromSeconds(seconds);
     }
 }

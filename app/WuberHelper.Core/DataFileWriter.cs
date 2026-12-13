@@ -31,6 +31,15 @@ public static partial class DataFileWriter
     [GeneratedRegex(@"\[""([^""]+)""\]\s*=\s*""([^""]*)""")]
     private static partial Regex HoursPairRegex();
 
+    [GeneratedRegex(@"^\s*channels\s*=\s*\{\s*$")]
+    private static partial Regex ChannelsStartRegex();
+
+    [GeneratedRegex(@"([HA]) = \{ (?:live = ""([^""]*)"", )?dead = \{([^{}]*)\}, made = (\d+) \}")]
+    private static partial Regex ChannelsFactionRegex();
+
+    [GeneratedRegex(@"""([^""]*)""")]
+    private static partial Regex QuotedRegex();
+
     public static (Dictionary<(string Realm, string Faction), RealmList> Lists, DateTimeOffset? FetchedAt) Read(string gameClientFolder)
     {
         var result = new Dictionary<(string Realm, string Faction), RealmList>();
@@ -39,6 +48,7 @@ public static partial class DataFileWriter
         if (!File.Exists(dataPath)) return (result, null);
 
         DateTimeOffset? fetchedAt;
+        var channels = new Dictionary<(string Realm, string Faction), ChannelNews>();
         var hours = new Dictionary<(string Realm, string Faction), Dictionary<string, string>>();
         try
         {
@@ -48,6 +58,7 @@ public static partial class DataFileWriter
             string? currentFaction = null;
             List<ListEntry>? currentEntries = null;
             bool inHours = false;
+            bool inChannels = false;
 
             foreach (string rawLine in File.ReadLines(dataPath))
             {
@@ -62,6 +73,21 @@ public static partial class DataFileWriter
                 if (currentFaction is null && HoursStartRegex().IsMatch(rawLine))
                 {
                     inHours = true;
+                    currentRealm = null;
+                    continue;
+                }
+
+                // Channel news sits in its own key too, one line per realm type.
+                if (inChannels)
+                {
+                    Match cm = HoursRealmLineRegex().Match(rawLine);
+                    if (cm.Success) ReadChannelsLine(cm.Groups[1].Value, cm.Groups[2].Value, channels);
+                    else if (rawLine.TrimStart().StartsWith('}')) inChannels = false;
+                    continue;
+                }
+                if (currentFaction is null && ChannelsStartRegex().IsMatch(rawLine))
+                {
+                    inChannels = true;
                     currentRealm = null;
                     continue;
                 }
@@ -137,7 +163,46 @@ public static partial class DataFileWriter
             var kept = byName.Where(kv => drivers.Contains(kv.Key)).Take(MaxEntriesPerList).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
             if (kept.Count > 0) result[key] = list with { Hours = kept };
         }
+        foreach (var (key, news) in channels)
+        {
+            if (result.TryGetValue(key, out RealmList? list)) result[key] = list with { Channels = news };
+        }
         return (result, fetchedAt);
+    }
+
+    private static void ReadChannelsLine(string realm, string body, Dictionary<(string Realm, string Faction), ChannelNews> channels)
+    {
+        if (!ListRules.IsValidRealmType(realm)) return;
+        foreach (Match m in ChannelsFactionRegex().Matches(body))
+        {
+            string? live = ChannelNames.IsValid(m.Groups[2].Value) ? m.Groups[2].Value : null;
+            List<string> dead = QuotedRegex().Matches(m.Groups[3].Value).Select(d => d.Groups[1].Value).Where(ChannelNames.IsValid).Take(ChannelNames.MaxDead).ToList();
+            if ((live is not null || dead.Count > 0) && long.TryParse(m.Groups[4].Value, out long made))
+                channels[(realm, m.Groups[1].Value)] = new ChannelNews(live, dead, made);
+        }
+    }
+
+    /// <summary>
+    /// The channel news of the written lists, in a key of its own after them:
+    /// channels = { ["EU-PvE"] = { H = { live = "WuberNet", dead = {"wuberrideh"}, made = 0 } } }. Empty when there is none.
+    /// </summary>
+    private static string ChannelsBlock(IEnumerable<(string Realm, string Faction, RealmList List, HashSet<string> Written)> written)
+    {
+        var lines = new List<string>();
+        foreach (var rg in written.GroupBy(w => w.Realm).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var parts = new List<string>();
+            foreach (var w in rg.OrderBy(w => w.Faction, StringComparer.Ordinal))
+            {
+                if (w.List.Channels is not { } news) continue;
+                string live = ChannelNames.IsValid(news.Live) ? $"live = \"{news.Live}\", " : string.Empty;
+                string dead = string.Join(", ", news.Dead.Where(ChannelNames.IsValid).Take(ChannelNames.MaxDead).Select(n => $"\"{n}\""));
+                if (live.Length == 0 && dead.Length == 0) continue;
+                parts.Add($"{w.Faction} = {{ {live}dead = {{{dead}}}, made = {news.Made} }}");
+            }
+            if (parts.Count > 0) lines.Add($"    [\"{rg.Key}\"] = {{ {string.Join(", ", parts)} }},\n");
+        }
+        return lines.Count == 0 ? string.Empty : $"  channels = {{\n{string.Concat(lines)}  }},\n";
     }
 
     private static void ReadHoursLine(string realm, string body, Dictionary<(string Realm, string Faction), Dictionary<string, string>> hours)
@@ -227,7 +292,7 @@ public static partial class DataFileWriter
         MakeWritable(newPath);
         MakeWritable(dataPath);
         MakeWritable(dataPath + ".bak");
-        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}{HoursBlock(written)}}}\n", utf8);
+        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}{HoursBlock(written)}{ChannelsBlock(written)}}}\n", utf8);
         beforeSwap?.Invoke(newPath);
         if (File.Exists(dataPath))
         {

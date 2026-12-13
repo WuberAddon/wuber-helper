@@ -29,14 +29,14 @@ public class FetchTimingTests
     }
 
     [Fact]
-    public void Poll_EverySixtySecondsWhileTheGameRuns()
+    public void Poll_EveryFifteenMinutesWhileTheGameRuns()
     {
         var schedule = new PollSchedule(Start);
         HelperSettings settings = Listed();
-        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(59), settings, () => true));
-        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(60), settings, () => true));
-        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(119), settings, () => true));
-        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(120), settings, () => true));
+        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(899), settings, () => true));
+        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(900), settings, () => true));
+        Assert.Equal(PollAction.None, schedule.Next(Start.AddSeconds(1799), settings, () => true));
+        Assert.Equal(PollAction.RefreshLists, schedule.Next(Start.AddSeconds(1800), settings, () => true));
     }
 
     [Fact]
@@ -59,12 +59,12 @@ public class FetchTimingTests
     }
 
     [Fact]
-    public void Poll_BacksOffOnFailureUpToFiveMinutes_ThenResets()
+    public void Poll_AFailureIsRetriedSooner_DoublingUpToFifteenMinutes_ThenResets()
     {
         var schedule = new PollSchedule(Start);
         HelperSettings settings = Listed();
         DateTimeOffset now = Start;
-        foreach (int wait in new[] { 120, 240, 300, 300 })
+        foreach (int wait in new[] { 60, 120, 240, 480, 900, 900 })
         {
             schedule.Report(now, ok: false);
             Assert.Equal(PollAction.None, schedule.Next(now.AddSeconds(wait - 1), settings, () => true));
@@ -72,7 +72,7 @@ public class FetchTimingTests
             Assert.Equal(PollAction.RefreshLists, schedule.Next(now, settings, () => true));
         }
         schedule.Report(now, ok: true);
-        Assert.Equal(PollAction.RefreshLists, schedule.Next(now.AddSeconds(60), settings, () => true));
+        Assert.Equal(PollAction.RefreshLists, schedule.Next(now.AddSeconds(900), settings, () => true));
     }
 
     [Fact]

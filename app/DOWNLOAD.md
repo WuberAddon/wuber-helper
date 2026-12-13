@@ -22,15 +22,16 @@ It never sends your account folder name, file paths, gold, rides, notes, blocks,
 3. **Drivers your Wuber heard who are already on the list:** character name, realm type, faction, when they were heard open, and place.
 4. **A random install number** created once on your PC, used to tell installs apart, enforce daily limits, and remove everything your install added.
 5. **Feedback you send from inside the game:** only when you press **Send** in Wuber's **Send feedback** box. It carries your words, your Wuber version, when you wrote it, a message number and your install number. It goes after you log out or `/reload`, and is posted to a private Discord channel that only the maintainer reads. Nothing is sent while the Helper is paused.
+6. **Which Wuber chat channels worked**, for the realm type and faction of your listed characters. The Helper also shares which Wuber chat channels were working for your realm type and faction, so other players join the right one. It sends channel names only, never your characters or chats.
 
 ## What anyone can see vs what the service keeps privately
 
-- **Public (anyone can read the list files):** character name, role, when last heard open, and place, per realm type and faction.
-- **Kept privately by the service:** the day each name was last confirmed, your install number scrambled with a salted hash (never the raw number itself), removals, and daily send counts per scrambled install number. No network addresses are stored in the database or logs.
+- **Public (anyone can read the list files):** character name, role, when last heard open, and place, per realm type and faction. For each realm type and faction also the name of the Wuber chat channel that works and the names of those that do not.
+- **Kept privately by the service:** the day each name was last confirmed, your install number scrambled with a salted hash (never the raw number itself), removals, and daily send counts per scrambled install number. Which channel names each install last reported, for 7 days. No network addresses are stored in the database or logs.
 
 ## How long a change takes
 
-- A change is on the list within a few seconds. While World of Warcraft is running, your Helper checks for changes about once a minute (it looks at the names of running programs only to see whether the game is open). The game loads them at your next login or `/reload`.
+- A change is on the list within about a minute. Your Helper checks for changes when World of Warcraft starts, then every 15 minutes while it runs, and every three hours while it is closed (it looks at the names of running programs only to see whether the game is open). The game loads them at your next login or `/reload`.
 - If a quick update is ever missed, the list is rebuilt anyway within **15 minutes**.
 - Copies already packaged inside addon downloads stay until the next addon release.
 - Any character not confirmed by a Helper for **30 days** is removed automatically.

@@ -33,7 +33,7 @@ public sealed class BuildAndDocsTests
         Assert.Contains("already on the list", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("install number", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("15 minutes", text, StringComparison.Ordinal);
-        Assert.Contains("within a few seconds", text, StringComparison.Ordinal);
+        Assert.Contains("within about a minute", text, StringComparison.Ordinal);
         Assert.Contains("30 days", text, StringComparison.Ordinal);
         Assert.Contains("15 minutes", serviceText, StringComparison.Ordinal);
         Assert.Contains("within a few seconds", serviceText, StringComparison.Ordinal);
