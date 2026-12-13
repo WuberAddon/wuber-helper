@@ -77,9 +77,25 @@ public sealed class ListClient : IDisposable
                 if (!item[2].TryGetInt64(out long heard) || heard < 0 || !item[3].TryGetInt32(out int place) || place < 0) continue;
                 entries.Add(new ListEntry(name!, role!, heard, place));
             }
-            return new RealmList(1, made, expectedRealm, expectedFaction, entries);
+            return new RealmList(1, made, expectedRealm, expectedFaction, entries, ParseHours(root, entries));
         }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>Usual hours from the list's "hours" key: only for drivers in the list, only well-formed codes.</summary>
+    private static Dictionary<string, string>? ParseHours(JsonElement root, List<ListEntry> entries)
+    {
+        if (!root.TryGetProperty("hours", out JsonElement hEl) || hEl.ValueKind != JsonValueKind.Object) return null;
+        var drivers = entries.Where(e => e.Role == "d").Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+        var hours = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (JsonProperty p in hEl.EnumerateObject())
+        {
+            if (hours.Count >= DataFileWriter.MaxEntriesPerList) break;
+            if (!drivers.Contains(p.Name) || p.Value.ValueKind != JsonValueKind.String) continue;
+            string? code = p.Value.GetString();
+            if (HoursCode.IsValid(code)) hours[p.Name] = code!;
+        }
+        return hours.Count > 0 ? hours : null;
     }
 
     public async Task<ListFetchResult> FetchListResultAsync(string realm, string faction, CancellationToken ct = default, string? etag = null)
