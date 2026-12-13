@@ -13,6 +13,7 @@ const REQUIRED_METHODS = [
   "hasName",
   "dropOlderThan",
   "countVersion",
+  "saveChannels",
 ];
 
 /** Verify a store implementation provides every required method. */

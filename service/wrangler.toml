@@ -12,6 +12,11 @@ HELPER_URL = "https://wuber.io/helper/"
 # Helper 1.0.6 and older send no version, so any value here stops storing their uploads too.
 HELPER_MIN_VERSION = ""
 
+# Cloudflare's cache in front of the Worker: a list asked for again is answered without running it or reading D1.
+# Only answers that say so are kept (see Cache-Control in src/). Needs wrangler 4.69.0 or newer.
+[cache]
+enabled = true
+
 [triggers]
 crons = ["*/15 * * * *"]
 

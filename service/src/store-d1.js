@@ -1,3 +1,4 @@
+import { CHANNEL_REFRESH_SEC } from "./channels.js";
 import { assertStore } from "./store.js";
 
 /** Create a Cloudflare D1-backed store; every query uses a primary key or index. */
@@ -426,7 +427,33 @@ export function createD1Store(db) {
     async clearRemoved({ realm, key }) {
       await q("DELETE FROM removed WHERE realm = ? AND key = ?", realm, key).run();
     },
+    /** One report per install and world. Only from an install with a name on that list: the same limits then hold. */
+    async saveChannels({ installHash, entries, at }) {
+      for (const { realm, faction, live, dead } of entries) {
+        const own = await q("SELECT 1 AS ok FROM names WHERE added_by = ? AND realm = ? AND faction = ? LIMIT 1", installHash, realm, faction).first();
+        if (!own) continue;
+        const csv = dead.join(",");
+        const prev = await q(
+          "SELECT at, live, dead FROM channel_reports WHERE realm = ? AND faction = ? AND hash = ?",
+          realm, faction, installHash,
+        ).first();
+        if (prev && prev.live === live && prev.dead === csv && at - prev.at < CHANNEL_REFRESH_SEC) continue;
+        await q(
+          "INSERT INTO channel_reports (realm, faction, hash, at, live, dead) VALUES (?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT(realm, faction, hash) DO UPDATE SET at = excluded.at, live = excluded.live, dead = excluded.dead",
+          realm, faction, installHash, at, live, csv,
+        ).run();
+        await markDirty(realm, faction);
+      }
+    },
     async forgetInstall(hash) {
+      try {
+        const worlds = await q("SELECT realm, faction FROM channel_reports WHERE hash = ?", hash).all();
+        await q("DELETE FROM channel_reports WHERE hash = ?", hash).run();
+        for (const r of worlds?.results || []) await markDirty(r.realm, r.faction);
+      } catch {
+        console.error("channel reports not cleared");
+      }
       const pairs = await q("SELECT DISTINCT realm, faction FROM names WHERE added_by = ?", hash).all();
       const res = await q("DELETE FROM names WHERE added_by = ?", hash).run();
       for (const r of pairs?.results || []) await markDirty(r.realm, r.faction);

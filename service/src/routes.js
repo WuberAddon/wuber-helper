@@ -22,6 +22,7 @@ import {
   nameKey,
   utcDay,
 } from "./check.js";
+import { MAX_CHANNEL_ENTRIES, checkChannelEntry } from "./channels.js";
 import { isOlder, latestHelper, parseVersion } from "./version.js";
 
 const enc = new TextEncoder();
@@ -48,7 +49,8 @@ function constantTimeEqual(a, b) {
 function jsonResponse(status, body, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json", ...extraHeaders },
+    // no-store: Cloudflare's cache would otherwise keep some answers by its own rules.
+    headers: { "content-type": "application/json", "cache-control": "no-store", ...extraHeaders },
   });
 }
 
@@ -380,6 +382,17 @@ export function createHandler({
         maxSendsPerDay: MAX_SENDS_PER_DAY,
         maxSeenPerDay: MAX_SEEN_PER_DAY,
       });
+      // Which channel names work, per world. Never worth failing the send for.
+      if (!dropped && !res.rateLimited && !res.dailyBudget && Array.isArray(d.channels)) {
+        const entries = d.channels.slice(0, MAX_CHANNEL_ENTRIES).map(checkChannelEntry).filter(Boolean);
+        if (entries.length > 0) {
+          try {
+            await store.saveChannels({ installHash, entries, at: nowSec });
+          } catch {
+            console.error("channel report not saved");
+          }
+        }
+      }
       await listsChanged(ctx);
       if (res.rateLimited) {
         return jsonResponse(429, res.offApplied ? { ok: false, why: "rate_limit", off_applied: true } : { ok: false, why: "rate_limit" });

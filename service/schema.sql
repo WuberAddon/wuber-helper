@@ -51,3 +51,17 @@ CREATE TABLE IF NOT EXISTS helper_versions (
   dropped INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, version)
 );
+
+-- Which Wuber channel names worked, one row per install and world. Names of channels only. Deleted after 7 days.
+CREATE TABLE IF NOT EXISTS channel_reports (
+  realm TEXT NOT NULL,
+  faction TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  live TEXT NOT NULL DEFAULT '',
+  dead TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (realm, faction, hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_channel_reports_hash ON channel_reports(hash);
+CREATE INDEX IF NOT EXISTS idx_channel_reports_at ON channel_reports(at);

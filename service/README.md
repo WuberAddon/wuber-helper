@@ -40,7 +40,7 @@ A message a player sends from inside the game is forwarded to a private Discord 
 
 ## How long a change takes
 
-- A send or removal rebuilds the changed list before it is answered, so the change is there within a few seconds (cache: `max-age=5`).
+- A send or removal rebuilds the changed list before it is answered, so the change is there within a few seconds (cache: `max-age=5`); Cloudflare's cache in front of the Worker may answer with the previous list for up to a minute more.
 - A list built less than 5 seconds ago is rebuilt once, about 5 seconds after that build, however many writes arrive meanwhile.
 - The scheduled job rebuilds anything still marked dirty every **15 minutes** (the safety net).
 - Copies already packaged inside addon downloads stay until the next addon release.
@@ -70,3 +70,9 @@ A message a player sends from inside the game is forwarded to a private Discord 
 - `POST /v1/feedback` — forwards one feedback message (`503` until `FEEDBACK_WEBHOOK` is set, `502` when Discord does not take it).
 - `POST /v1/takeoff` — website removal for both factions of a realm type.
 - `POST /v1/strike` — administrator strike or undo.
+
+## Channel news
+
+A send may carry `channels`: per realm type and faction, the Wuber chat channel that works (`live`) and those that do not (`dead`). Only names that start with `Wuber` are taken, so never a character name. A report counts only from an install with a name on that list; one is kept per install and list.
+
+A list then has an extra key, `"channels": { "live": "...", "dead": [...], "made": time }`, built from the reports of the last 6 hours: `live` needs more than half of those who name one, a dead name needs two installs, at most 12 dead names. Reports are deleted after 7 days, and at once by `/v1/forget`.
