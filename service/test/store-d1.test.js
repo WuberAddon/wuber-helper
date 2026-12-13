@@ -209,7 +209,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
       for (const r of names.values()) if (r.added_by === args[0]) cnt++;
       return { results: [{ cnt }] };
     }
-    if (s.startsWith("select realm, faction, key, name, role, last_open, place, confirmed_day, added_by from names")) {
+    if (s.startsWith("select realm, faction, key, name, role, last_open, place, confirmed_day, added_by") && s.includes(" from names")) {
       const r = names.get(`${args[0]}\0${args[1]}\0${args[2]}`);
       return { results: r ? [r] : [] };
     }
@@ -231,7 +231,9 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
       return { success: true, meta: { changes: cur ? 1 : 0 } };
     }
     if (s.startsWith("update names set last_open = ?, place = ?")) {
-      const [at, place, realm, faction, key] = args;
+      // last_open, place, (the hour columns,) then realm, faction, key and the three guard values
+      const [at, place] = args;
+      const [realm, faction, key] = args.slice(-6, -3);
       const cur = names.get(`${realm}\0${faction}\0${key}`);
       if (cur && cur.role === "d" && (cur.last_open < at || (cur.last_open === at && cur.place !== place))) {
         cur.last_open = at;

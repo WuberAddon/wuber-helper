@@ -1,4 +1,5 @@
 import { assertStore } from "./store.js";
+import { foldSighting } from "./hours.js";
 
 const nk = (r, f, k) => `${r}\0${f}\0${k}`;
 const pk = (r, f) => `${r}\0${f}`;
@@ -214,6 +215,7 @@ export function createFakeStore() {
       const row = names.get(nk(realm, faction, key));
       if (!row || row.role !== "d") return false;
       if (at < row.last_open || (at === row.last_open && place === row.place)) return false;
+      Object.assign(row, foldSighting(row, row.last_open, at));
       row.last_open = at;
       row.place = place;
       writes.push({ op: "markSeen", realm, faction, key, at, place });
