@@ -19,6 +19,18 @@ public static partial class DataFileWriter
     [GeneratedRegex(@"^\s*""([^""]+)""\s*,?\s*$")]
     private static partial Regex EntryLineRegex();
 
+    [GeneratedRegex(@"^\s*hours\s*=\s*\{\s*$")]
+    private static partial Regex HoursStartRegex();
+
+    [GeneratedRegex(@"^\s*\[""([^""]+)""\]\s*=\s*\{(.*)\}\s*,\s*$")]
+    private static partial Regex HoursRealmLineRegex();
+
+    [GeneratedRegex(@"([HA])\s*=\s*\{([^{}]*)\}")]
+    private static partial Regex HoursFactionRegex();
+
+    [GeneratedRegex(@"\[""([^""]+)""\]\s*=\s*""([^""]*)""")]
+    private static partial Regex HoursPairRegex();
+
     public static (Dictionary<(string Realm, string Faction), RealmList> Lists, DateTimeOffset? FetchedAt) Read(string gameClientFolder)
     {
         var result = new Dictionary<(string Realm, string Faction), RealmList>();
@@ -27,6 +39,7 @@ public static partial class DataFileWriter
         if (!File.Exists(dataPath)) return (result, null);
 
         DateTimeOffset? fetchedAt;
+        var hours = new Dictionary<(string Realm, string Faction), Dictionary<string, string>>();
         try
         {
             fetchedAt = new DateTimeOffset(File.GetLastWriteTimeUtc(dataPath), TimeSpan.Zero);
@@ -34,9 +47,25 @@ public static partial class DataFileWriter
             string? currentRealm = null;
             string? currentFaction = null;
             List<ListEntry>? currentEntries = null;
+            bool inHours = false;
 
             foreach (string rawLine in File.ReadLines(dataPath))
             {
+                // Usual hours sit in their own key after the lists, one line per realm type.
+                if (inHours)
+                {
+                    Match hm = HoursRealmLineRegex().Match(rawLine);
+                    if (hm.Success) ReadHoursLine(hm.Groups[1].Value, hm.Groups[2].Value, hours);
+                    else if (rawLine.TrimStart().StartsWith('}')) inHours = false;
+                    continue;
+                }
+                if (currentFaction is null && HoursStartRegex().IsMatch(rawLine))
+                {
+                    inHours = true;
+                    currentRealm = null;
+                    continue;
+                }
+
                 if (made == 0)
                 {
                     Match mm = MadeRegex().Match(rawLine);
@@ -101,7 +130,53 @@ public static partial class DataFileWriter
             return (new Dictionary<(string Realm, string Faction), RealmList>(), null);
         }
 
+        foreach (var (key, byName) in hours)
+        {
+            if (!result.TryGetValue(key, out RealmList? list)) continue;
+            var drivers = list.Names.Where(e => e.Role == "d").Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+            var kept = byName.Where(kv => drivers.Contains(kv.Key)).Take(MaxEntriesPerList).ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+            if (kept.Count > 0) result[key] = list with { Hours = kept };
+        }
         return (result, fetchedAt);
+    }
+
+    private static void ReadHoursLine(string realm, string body, Dictionary<(string Realm, string Faction), Dictionary<string, string>> hours)
+    {
+        if (!ListRules.IsValidRealmType(realm)) return;
+        foreach (Match fm in HoursFactionRegex().Matches(body))
+        {
+            var byName = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (Match pm in HoursPairRegex().Matches(fm.Groups[2].Value))
+            {
+                if (NameValidator.IsValidName(pm.Groups[1].Value) && HoursCode.IsValid(pm.Groups[2].Value))
+                    byName[pm.Groups[1].Value] = pm.Groups[2].Value;
+            }
+            if (byName.Count > 0) hours[(realm, fm.Groups[1].Value)] = byName;
+        }
+    }
+
+    /// <summary>
+    /// The usual hours of the written drivers, in a key of their own after the lists:
+    /// hours = { ["EU-PvE"] = { H = { ["Name"] = "0f0000L" } } }. Released readers only look at the lists.
+    /// Empty when no written list has any.
+    /// </summary>
+    private static string HoursBlock(IEnumerable<(string Realm, string Faction, RealmList List, HashSet<string> Written)> written)
+    {
+        var lines = new List<string>();
+        foreach (var rg in written.GroupBy(w => w.Realm).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var parts = new List<string>();
+            foreach (var w in rg.OrderBy(w => w.Faction, StringComparer.Ordinal))
+            {
+                if (w.List.Hours is not { Count: > 0 } h) continue;
+                var pairs = w.List.Names.Where(e => e.Role == "d" && w.Written.Contains(e.Name)).Select(e => e.Name).Distinct()
+                    .Where(n => h.TryGetValue(n, out string? c) && HoursCode.IsValid(c))
+                    .Select(n => $"[\"{n}\"] = \"{h[n]}\"").ToList();
+                if (pairs.Count > 0) parts.Add($"{w.Faction} = {{ {string.Join(", ", pairs)} }}");
+            }
+            if (parts.Count > 0) lines.Add($"    [\"{rg.Key}\"] = {{ {string.Join(", ", parts)} }},\n");
+        }
+        return lines.Count == 0 ? string.Empty : $"  hours = {{\n{string.Concat(lines)}  }},\n";
     }
 
     public static void Write(string gameClientFolder, int? interfaceVersion, IReadOnlyDictionary<(string Realm, string Faction), RealmList> lists, IEnumerable<(string Realm, string Faction)> allowedTargets, Action<string>? beforeSwap = null, long? checkedUnixSeconds = null, string? helperVersion = null, IEnumerable<string>? feedbackSent = null)
@@ -117,6 +192,7 @@ public static partial class DataFileWriter
 
         long maxMade = 0;
         var sb = new StringBuilder();
+        var written = new List<(string Realm, string Faction, RealmList List, HashSet<string> Written)>();
         foreach (var rg in allowedTargets.Where(t => ListRules.IsValidRealmType(t.Realm) && ListRules.IsValidFaction(t.Faction)).Distinct().GroupBy(t => t.Realm).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var blocks = new List<string>();
@@ -125,12 +201,17 @@ public static partial class DataFileWriter
                 if (!lists.TryGetValue((realm, faction), out RealmList? list)) continue;
                 if (list.Made > maxMade) maxMade = list.Made;
                 var lines = new List<string>();
+                var names = new HashSet<string>(StringComparer.Ordinal);
                 foreach (ListEntry e in list.Names)
                 {
                     if (lines.Count >= MaxEntriesPerList) break;
                     if (NameValidator.IsValidName(e.Name) && ListRules.IsValidRole(e.Role) && e.LastHeard >= 0 && e.Place >= 0)
+                    {
                         lines.Add($"    \"{e.Name}|{e.Role}|{e.LastHeard}|{e.Place}\",");
+                        names.Add(e.Name);
+                    }
                 }
+                written.Add((realm, faction, list, names));
                 blocks.Add($"  {faction} = {{\n{string.Join('\n', lines)}\n  }},");
             }
             if (blocks.Count > 0) sb.Append($"  [\"{rg.Key}\"] = {{\n{string.Join('\n', blocks)}\n  }},\n");
@@ -146,7 +227,7 @@ public static partial class DataFileWriter
         MakeWritable(newPath);
         MakeWritable(dataPath);
         MakeWritable(dataPath + ".bak");
-        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}}}\n", utf8);
+        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}{HoursBlock(written)}}}\n", utf8);
         beforeSwap?.Invoke(newPath);
         if (File.Exists(dataPath))
         {

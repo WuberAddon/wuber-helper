@@ -5,7 +5,19 @@ using System.Text.Json.Serialization;
 namespace WuberHelper.Core;
 
 public sealed record ListEntry(string Name, string Role, long LastHeard, int Place);
-public sealed record RealmList(int V, long Made, string Realm, string Faction, IReadOnlyList<ListEntry> Names);
+/// <summary>
+/// One list file. Hours: for listed drivers only, 6 hex digits (bit h = usually on during UTC hour h)
+/// and "L" after them for a long session in the last two weeks; kept apart from the v1 entries so those stay as they were.
+/// </summary>
+public sealed record RealmList(int V, long Made, string Realm, string Faction, IReadOnlyList<ListEntry> Names, IReadOnlyDictionary<string, string>? Hours = null);
+
+public static partial class HoursCode
+{
+    [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-f]{6}L?$")]
+    private static partial System.Text.RegularExpressions.Regex CodeRegex();
+
+    public static bool IsValid(string? code) => code is not null && CodeRegex().IsMatch(code);
+}
 public sealed record PayloadChar(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("realm")] string Realm,

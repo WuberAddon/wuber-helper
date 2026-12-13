@@ -1,13 +1,8 @@
 A small free Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers within about a minute. It never touches the running game, and needs no account.
 
 ## What's new
-- Characters no longer show twice when an account folder was copied.
-- New characters appear without restarting the Helper.
-- "Show me your World of Warcraft folder" now works with any folder inside the game folder.
-- The list now reaches the game even when its files were marked read-only.
-- Saved files edited in a text editor are now read.
-- Long character lists now scroll, so the buttons stay in view.
-- Character names are now shown with capitals.
+- The driver list is now fetched the moment World of Warcraft starts, so it is fresh when you log in.
+- The list is also refreshed every few hours while the game is closed, so it is never days old.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.
