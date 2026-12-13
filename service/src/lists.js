@@ -1,7 +1,11 @@
+import { CHANNEL_KEEP_SEC, CHANNEL_WINDOW_SEC, MAX_REPORTS_PER_LIST, aggregateChannels } from "./channels.js";
 import { FACTIONS, REALMS, checkFaction, checkRealm, utcDay } from "./check.js";
 
 export const MAX_LIST_ENTRIES = 2000;
 export const LIST_CACHE_CONTROL = "public, max-age=5";
+/** How long Cloudflare's cache in front of the Worker answers for a list without running it (wrangler.toml [cache]). */
+export const LIST_EDGE_CACHE_CONTROL = "public, max-age=60";
+const NOT_FOUND_HEADERS = { "content-type": "application/json", "cache-control": "no-store" };
 /** A list that was built less than this long ago waits before it is built again. */
 export const REBUILD_GAP_MS = 5000;
 /** Keeps one request well inside D1's per-request query limit; the cron picks up the rest. */
@@ -22,7 +26,7 @@ function compareRows(a, b) {
 }
 
 /** Build one JSON list payload ordered by role and recency, capped at 2,000. */
-export function buildListPayload(realm, faction, rows, made) {
+export function buildListPayload(realm, faction, rows, made, channels = null) {
   const sorted = rows.slice().sort(compareRows);
   const limit = Math.min(sorted.length, MAX_LIST_ENTRIES);
   const names = new Array(limit);
@@ -30,7 +34,7 @@ export function buildListPayload(realm, faction, rows, made) {
     const r = sorted[i];
     names[i] = [r.name, r.role, r.last_open || 0, r.place || 0];
   }
-  return JSON.stringify({ v: 1, made, realm, faction, names });
+  return JSON.stringify({ v: 1, made, realm, faction, names, ...(channels ? { channels } : {}) });
 }
 
 /** Build all 16 (realm, faction) list payloads from a keyed map of rows. */
@@ -67,6 +71,26 @@ export function createD1ListStore(db) {
       ).all();
       return res?.results || [];
     },
+    async getChannelReports(realm, faction, since) {
+      const res = await q(
+        "SELECT live, dead, at FROM channel_reports WHERE realm = ? AND faction = ? AND at >= ? ORDER BY at DESC LIMIT ?",
+        realm,
+        faction,
+        since,
+        MAX_REPORTS_PER_LIST,
+      ).all();
+      return res?.results || [];
+    },
+    /** Marks the lists with a report sent in [from, to) for a rebuild: it has just stopped counting. */
+    async markAgedChannels(from, to) {
+      const res = await q("SELECT DISTINCT realm, faction FROM channel_reports WHERE at >= ? AND at < ?", from, to).all();
+      for (const r of res?.results || []) {
+        await q("UPDATE lists SET dirty = 1, ver = ver + 1 WHERE realm = ? AND faction = ?", r.realm, r.faction).run();
+      }
+    },
+    async dropChannelReports(before) {
+      await q("DELETE FROM channel_reports WHERE at < ?", before).run();
+    },
     async saveList(realm, faction, body, made, expectedVer) {
       await q(
         "INSERT INTO lists (realm, faction, body, made, dirty, ver) VALUES (?, ?, ?, ?, 0, 0) " +
@@ -88,7 +112,15 @@ export function createD1ListStore(db) {
 
 async function rebuildList(listStore, { realm, faction, ver }, nowSec) {
   const rows = await listStore.getNamesForList(realm, faction);
-  const body = buildListPayload(realm, faction, rows, nowSec);
+  let channels = null;
+  try {
+    const reports = await listStore.getChannelReports?.(realm, faction, nowSec - CHANNEL_WINDOW_SEC);
+    channels = aggregateChannels(reports || []);
+  } catch {
+    // The list of names matters more: it is built without (the table may not be there yet).
+    console.error("channel reports not read");
+  }
+  const body = buildListPayload(realm, faction, rows, nowSec, channels);
   await listStore.saveList(realm, faction, body, nowSec, ver);
 }
 
@@ -190,6 +222,13 @@ export async function runScheduled({
   const nowSec = now();
   const today = utcDay(nowSec);
   await store.dropOlderThan(today - 30, today);
+  try {
+    // An hour of overlap covers a missed run.
+    await listStore.markAgedChannels?.(nowSec - CHANNEL_WINDOW_SEC - 3600, nowSec - CHANNEL_WINDOW_SEC);
+    await listStore.dropChannelReports?.(nowSec - CHANNEL_KEEP_SEC);
+  } catch {
+    console.error("channel reports not cleared");
+  }
   return rebuildDirtyLists({ listStore, nowSec, maxPerRun });
 }
 
@@ -209,20 +248,20 @@ export function createListHandler({ listStore }) {
     if (request.method.toUpperCase() !== "GET") {
       return new Response(JSON.stringify({ ok: false, why: "not_found" }), {
         status: 404,
-        headers: { "content-type": "application/json" },
+        headers: NOT_FOUND_HEADERS,
       });
     }
     const parsed = parseListPath(new URL(request.url).pathname);
     if (!parsed) {
       return new Response(JSON.stringify({ ok: false, why: "not_found" }), {
         status: 404,
-        headers: { "content-type": "application/json" },
+        headers: NOT_FOUND_HEADERS,
       });
     }
     const row = await listStore.getList(parsed.realm, parsed.faction);
     const body = row?.body || buildListPayload(parsed.realm, parsed.faction, [], 0);
     const etag = await listEtag(body);
-    const headers = { "cache-control": LIST_CACHE_CONTROL, etag };
+    const headers = { "cache-control": LIST_CACHE_CONTROL, "cloudflare-cdn-cache-control": LIST_EDGE_CACHE_CONTROL, etag };
     if (etagMatches(request.headers.get("if-none-match"), etag)) {
       return new Response(null, { status: 304, headers });
     }

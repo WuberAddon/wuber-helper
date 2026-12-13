@@ -278,6 +278,10 @@ export function createFakeStore() {
       removed.delete(rk(realm, key));
       writes.push({ op: "clearRemoved", realm, key });
     },
+    // The fake lists are built without channels; test/channels.test.js runs those on the real schema.
+    async saveChannels({ installHash, entries, at }) {
+      writes.push({ op: "saveChannels", hash: installHash, entries, at });
+    },
     async forgetInstall(hash) {
       let deleted = 0;
       for (const [k, row] of names.entries()) {

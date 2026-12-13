@@ -52,4 +52,11 @@ For a code-only change (no change to `schema.sql`), from the `service/` folder o
 
 When `schema.sql` gained a table, run `npx wrangler d1 execute wuber-helper --remote --file schema.sql` before deploying (it only creates what is missing).
 
+For the channel news and the cache in front of the Worker:
+
+- Run the `schema.sql` command above first: it adds the `channel_reports` table. Without it the Worker still works, only without channel news.
+- `wrangler.toml` has `[cache] enabled = true`, which needs wrangler 4.69.0 or newer (`npx wrangler@latest deploy`).
+- After deploying, ask for a list twice: `curl -si https://helper.wuber.io/v1/list/EU-PvE/H.json`. The second answer should show `cf-cache-status: HIT`. Then send its `etag` in `If-None-Match`: the answer should be `304`.
+- A cached answer runs no Worker code and reads nothing from D1, but it may still count towards the free plan's daily requests. Watch the request count in the dashboard.
+
 To go back to the previous version: `npx wrangler rollback`.
