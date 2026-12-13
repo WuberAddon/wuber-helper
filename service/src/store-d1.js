@@ -1,4 +1,8 @@
 import { assertStore } from "./store.js";
+import { HOUR_COLUMNS, foldSighting } from "./hours.js";
+
+const HOUR_SET = HOUR_COLUMNS.map((c) => `${c} = ?`).join(", ");
+const hourArgs = (s) => HOUR_COLUMNS.map((c) => s[c]);
 
 /** Create a Cloudflare D1-backed store; every query uses a primary key or index. */
 export function createD1Store(db) {
@@ -62,8 +66,8 @@ export function createD1Store(db) {
       for (const n of nameList) {
         readStmts.push(
           q(
-            "SELECT realm, faction, key, name, role, last_open, place, confirmed_day, added_by " +
-              "FROM names WHERE realm = ? AND faction = ? AND key = ?",
+            "SELECT realm, faction, key, name, role, last_open, place, confirmed_day, added_by, " +
+              HOUR_COLUMNS.join(", ") + " FROM names WHERE realm = ? AND faction = ? AND key = ?",
             n.realm,
             n.faction,
             n.key,
@@ -244,13 +248,15 @@ export function createD1Store(db) {
         if (!prev || prev.role !== "d" || s.at < prev.last_open || (s.at === prev.last_open && s.place === prev.place)) {
           continue;
         }
+        const folded = foldSighting(prev, prev.last_open, s.at);
         writeStmts.push(
           q(
-            "UPDATE names SET last_open = ?, place = ? WHERE realm = ? AND faction = ? AND key = ? AND role = 'd' " +
+            `UPDATE names SET last_open = ?, place = ?, ${HOUR_SET} WHERE realm = ? AND faction = ? AND key = ? AND role = 'd' ` +
               "AND (last_open < ? OR (last_open = ? AND place != ?))",
-            s.at, s.place, s.realm, s.faction, s.key, s.at, s.at, s.place,
+            s.at, s.place, ...hourArgs(folded), s.realm, s.faction, s.key, s.at, s.at, s.place,
           ),
         );
+        Object.assign(prev, folded);
         prev.last_open = s.at;
         prev.place = s.place;
         dirtyLists.add(pk(s.realm, s.faction));
@@ -345,10 +351,16 @@ export function createD1Store(db) {
       return { changed: false, gained: false };
     },
     async markSeen({ realm, faction, key, at, place }) {
+      const prev = await q(
+        `SELECT role, last_open, place, ${HOUR_COLUMNS.join(", ")} FROM names WHERE realm = ? AND faction = ? AND key = ?`,
+        realm, faction, key,
+      ).first();
+      if (!prev || prev.role !== "d" || at < prev.last_open || (at === prev.last_open && place === prev.place)) return false;
+      const folded = foldSighting(prev, prev.last_open, at);
       const res = await q(
-        "UPDATE names SET last_open = ?, place = ? WHERE realm = ? AND faction = ? AND key = ? AND role = 'd' " +
+        `UPDATE names SET last_open = ?, place = ?, ${HOUR_SET} WHERE realm = ? AND faction = ? AND key = ? AND role = 'd' ` +
           "AND (last_open < ? OR (last_open = ? AND place != ?))",
-        at, place, realm, faction, key, at, at, place,
+        at, place, ...hourArgs(folded), realm, faction, key, at, at, place,
       ).run();
       if (res?.meta?.changes > 0) {
         await markDirty(realm, faction);

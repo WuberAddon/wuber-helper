@@ -4,7 +4,7 @@ This Cloudflare Worker stores and serves the sixteen Wuber Helper character list
 
 ## Public vs private
 
-- **Public (anyone can read the list files):** character name, role (`d` driver, `c` clicker, `r` rider), when last heard open, and place number, per realm type and faction.
+- **Public (anyone can read the list files):** character name, role (`d` driver, `c` clicker, `r` rider), when last heard open, and place number, per realm type and faction; for drivers also their usual hours and a long-session mark (see "Usual hours").
 - **Kept privately by the service:** the day each name was last confirmed, the scrambled (salted SHA-256 hash) install number that listed it, removals (name, realm type, why, when, and the scrambled install number), and the day's send counts per scrambled install number.
 
 ## What is stored
@@ -42,8 +42,20 @@ A message a player sends from inside the game is forwarded to a private Discord 
 
 - A send or removal rebuilds the changed list before it is answered, so the change is there within a few seconds (cache: `max-age=5`).
 - A list built less than 5 seconds ago is rebuilt once, about 5 seconds after that build, however many writes arrive meanwhile.
-- The scheduled job rebuilds anything still marked dirty every **15 minutes** (the safety net).
+- The scheduled job rebuilds anything still marked dirty every **5 minutes** (the safety net), and every list at least once a day so old usual hours fall off.
 - Copies already packaged inside addon downloads stay until the next addon release.
+
+## Usual hours
+
+Worked out only from the sightings Helpers already send (a listed driver's "last heard open"); nothing new is sent. Each driver row keeps a 24-bit mask of the UTC hours it was heard open this week and last week, and the day of its last session of 3 hours or more (sightings up to 2 hours apart count as one session). They live in the `names` row, so they go with the name.
+
+A list file carries them in a separate key after `names`, only for listed drivers heard in the last two weeks, so the v1 part (`v`, `made`, `realm`, `faction`, `names`) is byte for byte what it was:
+
+```json
+{"v":1,"made":...,"realm":"EU-PvE","faction":"H","names":[...],"hours":{"Mia Farwalker":"0f0000L"}}
+```
+
+Code: 6 hex digits (bit h = heard during UTC hour h in the last two weeks), then `L` when there was a long session in the last two weeks (a bridge candidate).
 
 ## Limits
 

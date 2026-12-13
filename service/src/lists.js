@@ -1,4 +1,5 @@
 import { FACTIONS, REALMS, checkFaction, checkRealm, utcDay } from "./check.js";
+import { HOUR_COLUMNS, hoursCode } from "./hours.js";
 
 export const MAX_LIST_ENTRIES = 2000;
 export const LIST_CACHE_CONTROL = "public, max-age=5";
@@ -21,16 +22,26 @@ function compareRows(a, b) {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
-/** Build one JSON list payload ordered by role and recency, capped at 2,000. */
+/**
+ * Build one JSON list payload ordered by role and recency, capped at 2,000.
+ * Usual hours of the listed drivers go in a separate "hours" key after "names" (only when there are
+ * any), so the v1 part a released Helper or addon reads stays byte for byte what it was.
+ */
 export function buildListPayload(realm, faction, rows, made) {
   const sorted = rows.slice().sort(compareRows);
   const limit = Math.min(sorted.length, MAX_LIST_ENTRIES);
   const names = new Array(limit);
+  let hours = null;
   for (let i = 0; i < limit; i++) {
     const r = sorted[i];
     names[i] = [r.name, r.role, r.last_open || 0, r.place || 0];
+    if (r.role !== "d") continue;
+    const code = hoursCode(r, made);
+    if (code) (hours ??= {})[r.name] = code;
   }
-  return JSON.stringify({ v: 1, made, realm, faction, names });
+  return hours
+    ? JSON.stringify({ v: 1, made, realm, faction, names, hours })
+    : JSON.stringify({ v: 1, made, realm, faction, names });
 }
 
 /** Build all 16 (realm, faction) list payloads from a keyed map of rows. */
@@ -61,7 +72,7 @@ export function createD1ListStore(db) {
     },
     async getNamesForList(realm, faction) {
       const res = await q(
-        "SELECT name, role, last_open, place FROM names WHERE realm = ? AND faction = ?",
+        `SELECT name, role, last_open, place, ${HOUR_COLUMNS.join(", ")} FROM names WHERE realm = ? AND faction = ?`,
         realm,
         faction,
       ).all();
@@ -77,6 +88,14 @@ export function createD1ListStore(db) {
         body,
         made,
         expectedVer,
+      ).run();
+    },
+    /** Mark every built list made before `sinceSec` for a rebuild (once a day, so old usual hours fall off). */
+    async markListsMadeBefore(sinceSec) {
+      await q(
+        `UPDATE lists SET dirty = 1, ver = ver + 1 WHERE realm IN (${REALM_PLACEHOLDERS}) AND dirty = 0 AND made < ?`,
+        ...REALMS,
+        sinceSec,
       ).run();
     },
     async getList(realm, faction) {
@@ -190,6 +209,7 @@ export async function runScheduled({
   const nowSec = now();
   const today = utcDay(nowSec);
   await store.dropOlderThan(today - 30, today);
+  if (typeof listStore.markListsMadeBefore === "function") await listStore.markListsMadeBefore(today * 86400);
   return rebuildDirtyLists({ listStore, nowSec, maxPerRun });
 }
 

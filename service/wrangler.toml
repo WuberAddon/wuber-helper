@@ -13,7 +13,8 @@ HELPER_URL = "https://wuber.io/helper/"
 HELPER_MIN_VERSION = ""
 
 [triggers]
-crons = ["*/15 * * * *"]
+# Safety net for a rebuild that was cut off, the 30-day expiry and the daily rebuild that lets old usual hours fall off.
+crons = ["*/5 * * * *"]
 
 [[d1_databases]]
 binding = "DB"

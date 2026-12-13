@@ -8,6 +8,12 @@ CREATE TABLE IF NOT EXISTS names (
   place INTEGER NOT NULL DEFAULT 0,
   confirmed_day INTEGER NOT NULL,
   added_by TEXT NOT NULL,
+  -- usual hours and long sessions (src/hours.js); deleted with the name
+  hours INTEGER NOT NULL DEFAULT 0,
+  hours_old INTEGER NOT NULL DEFAULT 0,
+  hours_day INTEGER NOT NULL DEFAULT 0,
+  sess_start INTEGER NOT NULL DEFAULT 0,
+  long_day INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (realm, faction, key)
 );
 
