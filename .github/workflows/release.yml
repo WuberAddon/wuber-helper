@@ -129,3 +129,53 @@ jobs:
           $uploadPath = "release-out/msix/WuberHelper-$($env:VERSION)-x64.msixupload"
           $msixPath = "release-out/msix/WuberHelper-$($env:VERSION)-x64.msix"
           gh release upload $env:GITHUB_REF_NAME $uploadPath $msixPath --clobber
+
+  linux:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Determine release version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Run tests
+        run: dotnet test app/WuberHelper.Core.Tests
+
+      - name: Publish single-file executable
+        run: >
+          dotnet publish app/WuberHelper.Linux/WuberHelper.Linux.csproj
+          -c Release -r linux-x64 --self-contained
+          -p:PublishSingleFile=true
+          -p:EnableCompressionInSingleFile=true
+          -p:Version=${{ env.VERSION }}
+          -o release-out/publish
+
+      - name: Smoke-test --version
+        run: test "$(release-out/publish/wuber-helper --version)" = "$VERSION"
+
+      - name: Package tarball and SHA-256 checksum
+        run: |
+          name="WuberHelper-$VERSION-linux-x64.tar.gz"
+          mkdir -p release-out/stage
+          cp release-out/publish/wuber-helper LICENSE app/README.txt release-out/stage/
+          tar -czf "release-out/$name" -C release-out/stage .
+          (cd release-out && sha256sum "$name" > "$name.sha256")
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-out/WuberHelper-${{ env.VERSION }}-linux-x64.tar.gz
+
+      - name: Attach to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" release-out/WuberHelper-$VERSION-linux-x64.tar.gz* --clobber

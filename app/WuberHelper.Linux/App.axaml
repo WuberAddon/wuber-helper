@@ -1,0 +1,108 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="WuberHelper.Linux.App"
+             RequestedThemeVariant="Dark">
+  <!-- The colours of the Windows Helper (WuberTheme.cs). -->
+  <Application.Resources>
+    <Color x:Key="Night">#0B0B16</Color>
+    <Color x:Key="InputBg">#0E0E18</Color>
+    <Color x:Key="Iron">#2A2A3A</Color>
+    <Color x:Key="IronHi">#3B3B4F</Color>
+    <Color x:Key="Gold">#F9C53E</Color>
+    <Color x:Key="GoldInk">#17120A</Color>
+    <Color x:Key="Text">#ECEBF3</Color>
+    <Color x:Key="Muted">#A7A4BA</Color>
+    <Color x:Key="Dim">#9E9BB2</Color>
+    <SolidColorBrush x:Key="SystemControlForegroundBaseHighBrush" Color="#ECEBF3" />
+    <SolidColorBrush x:Key="ComboBoxBackground" Color="#0E0E18" />
+    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#3B3B4F" />
+    <SolidColorBrush x:Key="ComboBoxDropDownBackground" Color="#14141F" />
+    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="#F9C53E" />
+    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="#F9C53E" />
+    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#17120A" />
+    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" Color="#FFD257" />
+    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#17120A" />
+    <FontFamily x:Key="Mono">DejaVu Sans Mono, Liberation Mono, monospace</FontFamily>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="Background" Value="{StaticResource Night}" />
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+      <Setter Property="FontSize" Value="13" />
+    </Style>
+    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="{StaticResource Muted}" /></Style>
+    <Style Selector="TextBlock.dim"><Setter Property="Foreground" Value="{StaticResource Dim}" /></Style>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="TextBlock.eyebrow">
+      <Setter Property="FontFamily" Value="{StaticResource Mono}" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Foreground" Value="{StaticResource Gold}" />
+      <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+    <Style Selector="TextBlock.eyebrow.head">
+      <Setter Property="Foreground" Value="{StaticResource Dim}" />
+      <Setter Property="Margin" Value="0,0,14,6" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="BorderBrush" Value="{StaticResource Iron}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="16,14" />
+      <Setter Property="Margin" Value="0,0,0,12" />
+    </Style>
+    <Style Selector="Border.tag">
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="6,3" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.tag TextBlock">
+      <Setter Property="FontFamily" Value="{StaticResource Mono}" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Background" Value="#14141F" />
+      <Setter Property="BorderBrush" Value="{StaticResource IronHi}" />
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#191926" />
+      <Setter Property="BorderBrush" Value="{StaticResource IronHi}" />
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+    </Style>
+    <Style Selector="Button.gold">
+      <Setter Property="Background" Value="{StaticResource Gold}" />
+      <Setter Property="BorderBrush" Value="#7A5A0A" />
+      <Setter Property="Foreground" Value="{StaticResource GoldInk}" />
+    </Style>
+    <Style Selector="Button.gold:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#FFD257" />
+      <Setter Property="BorderBrush" Value="#7A5A0A" />
+      <Setter Property="Foreground" Value="{StaticResource GoldInk}" />
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="MinWidth" Value="110" />
+      <Setter Property="Margin" Value="0,2,14,4" />
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="Margin" Value="0,3,14,3" />
+    </Style>
+    <Style Selector="CheckBox /template/ Border#NormalRectangle">
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+  </Application.Styles>
+</Application>

@@ -1,6 +1,6 @@
 # Download the Wuber Helper
 
-The Wuber Helper is a small open-source Windows tray app for the Wuber World of Warcraft addon. It fetches the shared list of characters for your realm type and faction into a data file in `Interface/AddOns/WuberHelper/`, and reads Wuber's saved file after you log out or `/reload`. It never touches the running game, and needs no account and no login.
+The Wuber Helper is a small open-source tray app for Windows and Linux for the Wuber World of Warcraft addon. It fetches the shared list of characters for your realm type and faction into a data file in `Interface/AddOns/WuberHelper/`, and reads Wuber's saved file after you log out or `/reload`. It never touches the running game, and needs no account and no login.
 
 ## How to install
 
@@ -8,6 +8,17 @@ The Wuber Helper is a small open-source Windows tray app for the Wuber World of 
 2. Unzip it anywhere and run `WuberHelper.exe`. When Windows warns, choose **More info**, then **Run anyway**.
    We are in the process of getting a certificate, so soon the app will not need this step.
 3. It finds your game folder. Tick your characters and press **Join the Wuber list**.
+
+### On Linux
+
+The Helper also runs on Linux, next to the game in Wine, Lutris or Steam.
+
+1. Download `WuberHelper-<version>-linux-x64.tar.gz` from the release page.
+2. Unpack it anywhere and run `./wuber-helper`.
+3. It looks in the usual Wine, Lutris and Steam folders. If your game is somewhere else, press **Show me your World of Warcraft folder**.
+
+The tray icon needs a desktop with a system tray (KDE, or GNOME with the AppIndicator extension).
+To check the download, run `sha256sum WuberHelper-<version>-linux-x64.tar.gz` and compare it with the `.sha256` file.
 
 ## What it reads, and what never leaves your PC
 
