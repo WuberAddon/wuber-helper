@@ -57,24 +57,12 @@ public static class GameFolders
 
         if (!string.IsNullOrWhiteSpace(defaultRoot)) yield return defaultRoot;
         else if (OperatingSystem.IsWindows()) yield return DefaultRoot;
-        else foreach (string folder in WinePrefixRoots()) yield return folder;
-    }
-
-    /// <summary>
-    /// On Linux the game runs in a Wine prefix: the default one, Lutris' Battle.net prefix, or one Steam made for
-    /// Battle.net added as a non-Steam game. Anywhere else the player shows the Helper the folder.
-    /// </summary>
-    private static IEnumerable<string> WinePrefixRoots()
-    {
-        const string inPrefix = "drive_c/Program Files (x86)/World of Warcraft";
-        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        yield return Path.Combine(home, ".wine", inPrefix);
-        yield return Path.Combine(home, "Games", "battlenet", inPrefix);
-        string compat = Path.Combine(home, ".local", "share", "Steam", "steamapps", "compatdata");
-        string[] prefixes;
-        try { prefixes = Directory.Exists(compat) ? Directory.GetDirectories(compat) : []; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { prefixes = []; }
-        foreach (string prefix in prefixes) yield return Path.Combine(prefix, "pfx", inPrefix);
+        else
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+            foreach (string folder in WineFolders.Candidates(home, Environment.GetEnvironmentVariable("WINEPREFIX"), GameProcess.RunningUnderWine()))
+                yield return folder;
+        }
     }
 
     // Deep enough to get from an account's SavedVariables folder up to the folder the game is installed in.
@@ -84,7 +72,7 @@ public static class GameFolders
     /// The folder itself, then the folders it sits in. Players point at the folder they know (WTF, AddOns, another
     /// version's folder beside this one), and Windows remembers the path of whichever version was installed last.
     /// </summary>
-    private static List<string> WithParents(string? folder)
+    internal static List<string> WithParents(string? folder)
     {
         List<string> folders = new();
         if (string.IsNullOrWhiteSpace(folder)) return folders;

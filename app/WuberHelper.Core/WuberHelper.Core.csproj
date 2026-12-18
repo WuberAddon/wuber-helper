@@ -9,6 +9,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="WuberHelper.Core.Tests" />
     <InternalsVisibleTo Include="WuberHelper.Tests" />
+    <InternalsVisibleTo Include="WuberHelper.Core.Tests" />
   </ItemGroup>
 
 </Project>

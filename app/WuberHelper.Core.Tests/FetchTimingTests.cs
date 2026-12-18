@@ -92,6 +92,8 @@ public class FetchTimingTests
     [InlineData("Wow.exe", true)] // under Wine on Linux
     [InlineData("WowUp", false)]
     [InlineData("WowUp.exe", false)]
+    [InlineData(@"C:\Program Files (x86)\World of Warcraft\_classic_era_\WowClassicT.exe", true)] // a name too long for Linux to keep
+    [InlineData(@"C:\Program Files (x86)\WowUp\WowUp.exe", false)]
     [InlineData("WuberHelper", false)]
     public void GameProcess_MatchesOnlyTheGame(string name, bool expected) => Assert.Equal(expected, GameProcess.IsGameName(name));
 

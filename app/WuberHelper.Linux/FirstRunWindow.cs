@@ -83,7 +83,7 @@ public sealed class FirstRunWindow : Window
         // Read first: reading looks at the game folder again.
         IReadOnlyList<AccountSnapshot> snapshots = _engine.ReadSnapshots();
         GameInstallInfo g = _engine.GameInfo;
-        _gameLabel.Text = g.Found ? HelperText.GameFound(g, snapshots.Count) : "Game folder not found.";
+        _gameLabel.Text = g.Found ? HelperText.GameFound(g, snapshots.Count) : "Game folder not found. Start World of Warcraft and come back here, or show me the folder.";
         _browseButton.IsVisible = !g.Found;
 
         AddRow(new[] { "CHARACTER", "REALM TYPE", "HORDE OR ALLIANCE?", "DRIVER, RIDER OR CLICKER?" }.Select(h => (Control)Ui.Text(h, "eyebrow head")).ToArray());

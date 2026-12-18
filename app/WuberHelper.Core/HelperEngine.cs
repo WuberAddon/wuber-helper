@@ -143,6 +143,8 @@ public sealed class CoreEngineAdapter : IHelperEngine, IDisposable
 
     public async Task<bool> RefreshAsync(CancellationToken ct = default)
     {
+        // On Linux a game in an unusual place is found once it runs, and a refresh follows each game start.
+        if (!GameInfo.Found) LookAtGameFolderAgain();
         if (!GameInfo.Found || GameInfo.ClientFolder is null) return false;
         return await _engine.RefreshAsync(GameInfo.ClientFolder, GameInfo.InterfaceVersion, ct);
     }
