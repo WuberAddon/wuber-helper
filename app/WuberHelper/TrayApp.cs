@@ -12,6 +12,8 @@ public interface IHelperEngine
     IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists { get; }
     DateTimeOffset? LastFetchedAt { get; }
     IReadOnlyList<string> ReadSendLog();
+    /// <summary>The newest entry of the send log; the window shows it on every redraw.</summary>
+    string? ReadLastSent() => ReadSendLog().LastOrDefault();
     void SetPaused(bool paused);
     Task<bool> SyncAsync(CancellationToken ct = default);
     Task<bool> RefreshAsync(CancellationToken ct = default);
@@ -56,6 +58,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     private Engine _engine;
     private SavedFileWatcher? _watcher;
     private readonly object _lookGate = new();
+    private readonly SavedFileCache _savedFiles = new();
 
     public HelperSettings Settings { get; }
     public GameInstallInfo GameInfo { get; private set; }
@@ -98,6 +101,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     }
 
     public IReadOnlyList<string> ReadSendLog() => _sendLog.ReadLines();
+    public string? ReadLastSent() => _sendLog.ReadLastLine();
     public void SaveSettings() => Settings.Save(_settingsPath);
 
     public void SetPaused(bool paused)
@@ -118,7 +122,10 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     public IReadOnlyList<AccountSnapshot> ReadSnapshots()
     {
         LookAtGameFolderAgain();
-        return GameInfo.SavedFiles.Select(p => SavedFileReader.ReadFile(p)).Where(r => r.Success && r.Snapshot is not null).Select(r => r.Snapshot!).ToList();
+        IReadOnlyList<string> files = GameInfo.SavedFiles;
+        _savedFiles.KeepOnly(files);
+        // Unchanged files are not parsed again: the window and the sends ask for them often, and they can be large.
+        return files.Select(_savedFiles.Read).Where(r => r.Success && r.Snapshot is not null).Select(r => r.Snapshot!).ToList();
     }
 
     /// <summary>
@@ -175,6 +182,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly CoreEngineAdapter _engine;
     private readonly IStartupRegistry _startup = StartupRegistration.Create();
     private readonly NotifyIcon _tray;
+    private readonly ContextMenuStrip _menu;
+    private readonly Icon? _icon;
     private readonly ToolStripMenuItem _pauseItem;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly PollSchedule _schedule = new(DateTimeOffset.UtcNow);
@@ -193,13 +202,14 @@ internal sealed class TrayApp : ApplicationContext
         _updates = _engine.CreateUpdateNotice();
 
         _pauseItem = new ToolStripMenuItem(settings.Paused ? "Resume" : "Pause", null, (_, _) => TogglePause());
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Open", null, (_, _) => ShowWindow());
-        menu.Items.Add(_pauseItem);
-        menu.Items.Add("Quit", null, (_, _) => Quit());
+        _menu = new ContextMenuStrip();
+        _menu.Items.Add("Open", null, (_, _) => ShowWindow());
+        _menu.Items.Add(_pauseItem);
+        _menu.Items.Add("Quit", null, (_, _) => Quit());
 
         using Stream? icoStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("WuberHelper.Resources.wuber.ico");
-        _tray = new NotifyIcon { Icon = icoStream is not null ? new Icon(icoStream) : SystemIcons.Application, Text = $"Wuber Helper {Program.GetDisplayVersion()}", ContextMenuStrip = menu, Visible = true };
+        _icon = icoStream is not null ? new Icon(icoStream) : null;
+        _tray = new NotifyIcon { Icon = _icon ?? SystemIcons.Application, Text = $"Wuber Helper {Program.GetDisplayVersion()}", ContextMenuStrip = _menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
         _tray.BalloonTipClicked += (_, _) => { if (_balloonUrl is not null) OpenUrl(_balloonUrl); };
 
@@ -310,9 +320,15 @@ internal sealed class TrayApp : ApplicationContext
     private void Quit()
     {
         _timer.Stop();
+        _timer.Dispose();
         _tray.Visible = false;
         if (_activeForm is MainWindow mw) mw.AllowClose = true;
         _activeForm?.Close();
+        _activeForm?.Dispose();
+        _activeForm = null;
+        _tray.Dispose();
+        _menu.Dispose();
+        _icon?.Dispose();
         _engine.Dispose();
         ExitThread();
     }

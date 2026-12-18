@@ -153,6 +153,10 @@ public static class PayloadBuilder
 
     public static (SendPayload Fitted, string Json) FitAndSerialize(SendPayload payload)
     {
+        // Nearly every send fits whole: then it is serialised once, not once per name.
+        string whole = JsonSerializer.Serialize(payload);
+        if (Encoding.UTF8.GetByteCount(whole) <= MaxPayloadBytes) return (payload, whole);
+
         List<PayloadOff> off = new();
         List<PayloadChar> chars = new();
         List<PayloadSeen> seen = new();

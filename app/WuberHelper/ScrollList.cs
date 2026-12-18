@@ -47,9 +47,9 @@ internal sealed class ScrollList : Panel
     internal bool Scrolls => _table.Height > Height;
 
     /// <summary>Call before the rows are cleared and filled again; dispose when they are all back.</summary>
-    internal IDisposable Rebuild() => new Rebuilding(this);
+    internal Rebuilding Rebuild() => new(this);
 
-    private sealed class Rebuilding : IDisposable
+    internal sealed class Rebuilding : IDisposable
     {
         private readonly ScrollList _list;
         private readonly int _scrolledTo;
@@ -61,10 +61,14 @@ internal sealed class ScrollList : Panel
             list._rebuilding++;
         }
 
+        /// <summary>False when nothing in the list changed: then the list is not fitted and laid out again.</summary>
+        public bool Changed { get; set; } = true;
+
         // The window redraws itself while it is being read: the player stays where they had scrolled to.
         public void Dispose()
         {
             _list._rebuilding--;
+            if (!Changed) return;
             _list.Fit();
             _list.AutoScrollPosition = new Point(0, _scrolledTo);
         }

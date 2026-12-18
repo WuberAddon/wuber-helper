@@ -6,6 +6,33 @@ namespace WuberHelper;
 
 internal static class WuberTheme
 {
+    /// <summary>
+    /// Takes every child off and frees their window and drawing handles: a cleared control keeps its handles until it is
+    /// disposed, and the Helper redraws its rows for days. They are disposed after the current message, because the click
+    /// that asked for the redraw can belong to one of them.
+    /// </summary>
+    internal static void ClearAndDispose(Control parent)
+    {
+        if (parent.Controls.Count == 0) return;
+        var removed = new Control[parent.Controls.Count];
+        parent.Controls.CopyTo(removed, 0);
+        parent.Controls.Clear();
+        DisposeAfterMessage(parent, removed);
+    }
+
+    /// <summary>Frees controls already taken off <paramref name="parent"/>, after the current message when it can.</summary>
+    internal static void DisposeAfterMessage(Control parent, IReadOnlyList<Control> removed)
+    {
+        if (removed.Count == 0) return;
+        void DisposeRemoved() { foreach (Control c in removed) c.Dispose(); }
+        if (parent.IsHandleCreated && !parent.IsDisposed)
+        {
+            try { parent.BeginInvoke(DisposeRemoved); return; }
+            catch (InvalidOperationException) { }
+        }
+        DisposeRemoved();
+    }
+
     public static readonly Color Night = ColorTranslator.FromHtml("#0B0B16");
     public static readonly Color HeaderBg = ColorTranslator.FromHtml("#0D0D19");
     public static readonly Color PanelBg = ColorTranslator.FromHtml("#14141F");
@@ -137,9 +164,20 @@ internal sealed class DarkCheckBox : CheckBox
         Cursor = Cursors.Hand;
     }
 
+    private string? _measuredText;
+    private Font? _measuredFont;
+    private Size _measuredSize;
+
     public override Size GetPreferredSize(Size proposedSize)
     {
-        Size textSz = string.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+        // Layout asks often; the text is measured again only when it or the font changed.
+        if (!ReferenceEquals(_measuredText, Text) || !ReferenceEquals(_measuredFont, Font))
+        {
+            _measuredText = Text;
+            _measuredFont = Font;
+            _measuredSize = string.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+        }
+        Size textSz = _measuredSize;
         int w = BoxSize + (string.IsNullOrEmpty(Text) ? 0 : Gap + textSz.Width) + 4;
         int h = Math.Max(BoxSize + 4, textSz.Height + 4);
         return new Size(w, h);
@@ -283,7 +321,7 @@ internal sealed class DarkComboBox : ComboBox
 
 internal sealed class TagLabel : Label
 {
-    private readonly Color _border;
+    private Color _border;
 
     public TagLabel(string text, Color bg, Color fg, Color border)
     {
@@ -297,6 +335,22 @@ internal sealed class TagLabel : Label
         UseMnemonic = false;
         Padding = new Padding(6, 3, 6, 3);
         Margin = new Padding(0, 2, 0, 2);
+    }
+
+    /// <summary>Changes the text and colours, touching only what differs.</summary>
+    /// <returns>True when the text changed (and with it, maybe, the size); colours only repaint.</returns>
+    public bool SetLook(string text, Color bg, Color fg, Color border)
+    {
+        bool textChanged = false;
+        if (Text != text) { Text = text; textChanged = true; }
+        if (BackColor != bg) BackColor = bg;
+        if (ForeColor != fg) ForeColor = fg;
+        if (_border != border)
+        {
+            _border = border;
+            Invalidate();
+        }
+        return textChanged;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -395,6 +449,17 @@ internal sealed class PortalControl : Control
     private float _phase;
     private int _count;
     private bool _paused;
+    private Form? _form;
+    // Drawing objects kept between frames: the portal turns 30 times a second.
+    private readonly GraphicsPath _glowPath = new();
+    private PathGradientBrush? _glowBrush;
+    private Size _glowSize;
+    private readonly SolidBrush _greenMote = new(Color.FromArgb(190, 164, 232, 92));
+    private readonly SolidBrush _purpleMote = new(Color.FromArgb(200, 205, 125, 245));
+    private readonly GraphicsPath _crestClip = new();
+    private readonly SolidBrush _coreBrush = new(Color.FromArgb(242, 14, 12, 26));
+    private readonly Pen _goldPen = new(Color.FromArgb(185, 249, 197, 62), 1.5f);
+    private (Size Size, string Text, BadgeLayout Layout, Font Number, Font Label)? _badge;
 
     public PortalControl(bool crestMode)
     {
@@ -406,8 +471,51 @@ internal sealed class PortalControl : Control
         _portalImg = WuberTheme.LoadImage("WuberHelper.Resources.portal-256.png");
         _crestImg = crestMode ? WuberTheme.LoadImage("WuberHelper.Resources.logo-96.png") : null;
         _timer = new System.Windows.Forms.Timer { Interval = 33 };
-        _timer.Tick += (_, _) => { _phase += 0.033f; Invalidate(); };
-        _timer.Start();
+        _timer.Tick += (_, _) =>
+        {
+            if (!ShouldAnimate()) { _timer.Stop(); return; }
+            _phase += 0.033f;
+            Invalidate();
+        };
+        UpdateAnimation();
+    }
+
+    /// <summary>True while the portal turns: not paused, and its window is on screen (not hidden in the tray, not minimised).</summary>
+    internal bool Animating => _timer.Enabled;
+
+    private bool ShouldAnimate() =>
+        !_paused && !IsDisposed && Visible && (_form ?? FindForm()) is { } form && form.Visible && form.WindowState != FormWindowState.Minimized;
+
+    // The window hides to the tray and is shown again many times; the portal only turns while it can be seen.
+    private void UpdateAnimation()
+    {
+        if (ShouldAnimate()) { if (!_timer.Enabled) _timer.Start(); }
+        else if (_timer.Enabled) _timer.Stop();
+    }
+
+    private void WatchForm()
+    {
+        Form? form = FindForm();
+        if (ReferenceEquals(form, _form)) return;
+        if (_form is not null) { _form.VisibleChanged -= OnFormChanged; _form.Resize -= OnFormChanged; }
+        _form = form;
+        if (_form is not null) { _form.VisibleChanged += OnFormChanged; _form.Resize += OnFormChanged; }
+    }
+
+    private void OnFormChanged(object? sender, EventArgs e) => UpdateAnimation();
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        WatchForm();
+        UpdateAnimation();
+    }
+
+    protected override void OnParentChanged(EventArgs e)
+    {
+        base.OnParentChanged(e);
+        WatchForm();
+        UpdateAnimation();
     }
 
     internal void ApplyDpiScale(int dpi)
@@ -421,6 +529,8 @@ internal sealed class PortalControl : Control
     {
         base.OnHandleCreated(e);
         ApplyDpiScale(DeviceDpi);
+        WatchForm();
+        UpdateAnimation();
     }
 
     protected override void OnDpiChangedAfterParent(EventArgs e)
@@ -499,8 +609,7 @@ internal sealed class PortalControl : Control
     {
         _count = count;
         _paused = paused;
-        if (paused) _timer.Stop();
-        else if (!_timer.Enabled) _timer.Start();
+        UpdateAnimation();
         Invalidate();
     }
 
@@ -513,15 +622,18 @@ internal sealed class PortalControl : Control
         float cx = Width / 2f, cy = Height / 2f;
         float pulse = _paused ? 0.55f : 0.78f + 0.22f * MathF.Sin(_phase * 1.4f);
 
-        using (var path = new GraphicsPath())
+        if (Width > 4 && Height > 4)
         {
-            path.AddEllipse(2, 2, Width - 4, Height - 4);
-            using var pgb = new PathGradientBrush(path)
+            if (_glowBrush is null || _glowSize != Size)
             {
-                CenterColor = Color.FromArgb((int)(120 * pulse), 136, 63, 218),
-                SurroundColors = [Color.FromArgb(0, 93, 242, 138)]
-            };
-            g.FillEllipse(pgb, 2, 2, Width - 4, Height - 4);
+                _glowBrush?.Dispose();
+                _glowPath.Reset();
+                _glowPath.AddEllipse(2, 2, Width - 4, Height - 4);
+                _glowBrush = new PathGradientBrush(_glowPath) { SurroundColors = [Color.FromArgb(0, 93, 242, 138)] };
+                _glowSize = Size;
+            }
+            _glowBrush.CenterColor = Color.FromArgb((int)(120 * pulse), 136, 63, 218);
+            g.FillEllipse(_glowBrush, 2, 2, Width - 4, Height - 4);
         }
 
         if (_portalImg is not null)
@@ -542,17 +654,15 @@ internal sealed class PortalControl : Control
                 float a = -_phase * 0.9f + i * (MathF.PI * 2f / 8f);
                 float r = Width * 0.34f + 4f * MathF.Sin(_phase * 2f + i);
                 float mx = cx + MathF.Cos(a) * r, my = cy + MathF.Sin(a) * r;
-                Color mc = i % 3 == 0 ? Color.FromArgb(190, 164, 232, 92) : Color.FromArgb(200, 205, 125, 245);
-                using var mb = new SolidBrush(mc);
-                g.FillEllipse(mb, mx - 1.5f, my - 1.5f, 3f, 3f);
+                g.FillEllipse(i % 3 == 0 ? _greenMote : _purpleMote, mx - 1.5f, my - 1.5f, 3f, 3f);
             }
             if (_crestImg is not null)
             {
                 float bob = _paused ? 0f : MathF.Sin(_phase * 1.1f) * 2.5f;
                 float cs = Width * 0.44f;
-                using var clip = new GraphicsPath();
-                clip.AddEllipse(cx - cs / 2f, cy - cs / 2f + bob, cs, cs);
-                g.SetClip(clip);
+                _crestClip.Reset();
+                _crestClip.AddEllipse(cx - cs / 2f, cy - cs / 2f + bob, cs, cs);
+                g.SetClip(_crestClip);
                 g.DrawImage(_crestImg, cx - cs / 2f, cy - cs / 2f + bob, cs, cs);
                 g.ResetClip();
             }
@@ -560,14 +670,19 @@ internal sealed class PortalControl : Control
         else
         {
             string countText = FormatBadgeCount(_count);
-            BadgeLayout layout = ComputeBadgeLayout(Width, Height, countText, WuberTheme.HeadingFont.FontFamily);
-            using var coreBrush = new SolidBrush(Color.FromArgb(242, 14, 12, 26));
-            using var goldPen = new Pen(Color.FromArgb(185, 249, 197, 62), 1.5f);
-            g.FillEllipse(coreBrush, layout.Plate);
-            g.DrawEllipse(goldPen, layout.Plate);
+            // The layout measures text in many fonts: worked out again only when the size or the count changes.
+            if (_badge is not { } b || b.Size != Size || b.Text != countText)
+            {
+                if (_badge is { } old) { old.Number.Dispose(); old.Label.Dispose(); }
+                BadgeLayout fitted = ComputeBadgeLayout(Width, Height, countText, WuberTheme.HeadingFont.FontFamily);
+                _badge = (Size, countText, fitted,
+                    new Font(WuberTheme.HeadingFont.FontFamily, fitted.NumberFontSize, FontStyle.Bold, GraphicsUnit.Pixel),
+                    new Font(WuberTheme.UiFont.FontFamily, fitted.LabelFontSize, FontStyle.Regular, GraphicsUnit.Pixel));
+            }
+            (_, _, BadgeLayout layout, Font numFont, Font lblFont) = _badge.Value;
+            g.FillEllipse(_coreBrush, layout.Plate);
+            g.DrawEllipse(_goldPen, layout.Plate);
 
-            using var numFont = new Font(WuberTheme.HeadingFont.FontFamily, layout.NumberFontSize, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var lblFont = new Font(WuberTheme.UiFont.FontFamily, layout.LabelFontSize, FontStyle.Regular, GraphicsUnit.Pixel);
             TextRenderer.DrawText(g, countText, numFont, layout.NumberRect, WuberTheme.Gold,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             TextRenderer.DrawText(g, "names", lblFont, layout.LabelRect, WuberTheme.Muted,
@@ -577,7 +692,20 @@ internal sealed class PortalControl : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _timer.Stop(); _timer.Dispose(); }
+        if (disposing)
+        {
+            _timer.Stop();
+            _timer.Dispose();
+            if (_form is not null) { _form.VisibleChanged -= OnFormChanged; _form.Resize -= OnFormChanged; _form = null; }
+            _glowBrush?.Dispose();
+            _glowPath.Dispose();
+            _crestClip.Dispose();
+            _greenMote.Dispose();
+            _purpleMote.Dispose();
+            _coreBrush.Dispose();
+            _goldPen.Dispose();
+            if (_badge is { } badge) { badge.Number.Dispose(); badge.Label.Dispose(); _badge = null; }
+        }
         base.Dispose(disposing);
     }
 }
