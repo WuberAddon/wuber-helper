@@ -34,8 +34,9 @@ Only six things are sent:
 
 ## What's new in this version
 - The window refreshes much faster, and opens a little faster.
-- It uses less memory in the tray, and its window resources stay steady instead of rising and falling each time it refreshes.
+- Its window resources stay steady instead of rising and falling each time it refreshes.
 - While its window is closed to the tray or minimised, it uses next to no processor time.
+- It shares which Wuber chat channels were working, so other players join the right one.
 
 ## Links
 - **Privacy policy URL:** https://wuber.io/privacy/helper/
