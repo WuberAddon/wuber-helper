@@ -254,14 +254,7 @@ public sealed class FirstRunWindow : ThemedForm
         }
     }
 
-    internal static string GameFoundText(GameInstallInfo g, int filesRead)
-    {
-        string text = $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ");
-        int found = g.SavedFiles.Count;
-        if (found > 1) text += $" Characters from {filesRead} of {found} account folders.";
-        else if (found == 1 && filesRead == 0) text += " Your saved file could not be read.";
-        return text;
-    }
+    internal static string GameFoundText(GameInstallInfo g, int filesRead) => HelperText.GameFound(g, filesRead);
 
     private static string? PickedRealm(CharRow r) =>
         r.Realm?.SelectedItem is string s && ListRules.IsValidRealmType(s) ? s : null;

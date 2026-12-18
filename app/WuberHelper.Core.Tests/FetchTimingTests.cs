@@ -89,7 +89,9 @@ public class FetchTimingTests
     [Theory]
     [InlineData("Wow", true)]
     [InlineData("WowClassic", true)]
+    [InlineData("Wow.exe", true)] // under Wine on Linux
     [InlineData("WowUp", false)]
+    [InlineData("WowUp.exe", false)]
     [InlineData("WuberHelper", false)]
     public void GameProcess_MatchesOnlyTheGame(string name, bool expected) => Assert.Equal(expected, GameProcess.IsGameName(name));
 
