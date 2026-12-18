@@ -180,6 +180,7 @@ public sealed class MainWindow : ThemedForm
         root.Controls.Add(bottomBar, 0, 5);
         SetContent(root);
         FormClosing += (_, e) => { if (!AllowClose) { e.Cancel = true; Hide(); } };
+        AddTableHeaders();
         RefreshView();
     }
 
@@ -251,31 +252,12 @@ public sealed class MainWindow : ThemedForm
             var key = (rec.Name.ToLowerInvariant(), rec.RealmType);
             listMeMap[key] = listMeMap.TryGetValue(key, out bool prev) ? prev && rec.ListMe : rec.ListMe;
         }
-        IDisposable rebuilding = _charsList.Rebuild();
-        WuberTheme.ClearAndDispose(_charsTable);
-        _charsTable.ColumnStyles.Clear();
-        _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        for (int i = 0; i < 4; i++) _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _charBoxes.Clear();
         _charStatuses.Clear();
         _sideBoxes.Clear();
         _roleBoxes.Clear();
         _realmBoxes.Clear();
         _shownRows.Clear();
-
-        string[] headers = ["CHARACTER", "REALM TYPE", "SIDE", "ROLE", "STATUS"];
-        for (int c = 0; c < headers.Length; c++)
-        {
-            _charsTable.Controls.Add(new Label
-            {
-                Text = headers[c],
-                AutoSize = true,
-                Font = WuberTheme.EyebrowFont,
-                ForeColor = WuberTheme.Dim,
-                Anchor = AnchorStyles.Left,
-                Margin = new Padding(0, 0, c == headers.Length - 1 ? 0 : 14, 6)
-            }, c, 0);
-        }
 
         // A character saved twice by an older version (account folders that were junctions) still shows once.
         List<CharacterChoice> shownChars = CharacterMerge.DistinctChoices(_engine.Settings.Characters);
@@ -300,147 +282,60 @@ public sealed class MainWindow : ThemedForm
             shownChars.Add(fresh);
             newChars.Add(fresh);
         }
-        int statusWidth = TextRenderer.MeasureText("Not on the list", WuberTheme.EyebrowFont).Width + 16;
+        int statusWidth = StatusWidth("Not on the list");
         foreach (CharacterChoice c in shownChars)
         {
             bool listMe = CharacterMerge.TryListMe(listMeMap, c, out bool lm) ? lm : c.LastKnownListMe;
-            string s = GetCharacterStatus(c, listMe);
-            int w = TextRenderer.MeasureText(s, WuberTheme.EyebrowFont).Width + 16;
-            if (w > statusWidth) statusWidth = w;
+            statusWidth = Math.Max(statusWidth, StatusWidth(GetCharacterStatus(c, listMe)));
         }
 
-        int row = 1;
-        foreach (CharacterChoice c in shownChars)
+        // The rows are made once per character and kept: a redraw only changes what is different on them. Making the
+        // boxes again on every redraw took most of a second, and the window is redrawn for days.
+        _charsTable.SuspendLayout();
+        ScrollList.Rebuilding rebuilding = _charsList.Rebuild();
+        bool changed = false;
+        try
         {
-            bool listMe = CharacterMerge.TryListMe(listMeMap, c, out bool lm) ? lm : c.LastKnownListMe;
-            // The game often names no realm and never the side, so the player's own picks are what counts; until both are
-            // picked the character can only be unticked.
-            // A realm type counts when the player picked it, the game file names it, or the file has no word on the character.
-            bool realmPicked = ListRules.IsValidRealmType(c.Realm)
-                && (c.RealmPicked || CharacterMerge.FileNamesRealm(listMeMap, c) || !CharacterMerge.FileHasName(listMeMap, c.Name));
-            bool picked = realmPicked && ListRules.IsValidFaction(c.Faction);
-            string status = GetCharacterStatus(c, listMe, picked);
-            // A character seen for the first time is saved when the player picks something for it.
-            void KeepIfNew()
+            var wanted = new List<CharacterRow>(shownChars.Count);
+            foreach (CharacterChoice c in shownChars)
             {
-                if (newChars.Remove(c)) _engine.Settings.Characters.Add(c);
+                bool listMe = CharacterMerge.TryListMe(listMeMap, c, out bool lm) ? lm : c.LastKnownListMe;
+                // The game often names no realm and never the side, so the player's own picks are what counts; until both are
+                // picked the character can only be unticked.
+                // A realm type counts when the player picked it, the game file names it, or the file has no word on the character.
+                bool realmPicked = ListRules.IsValidRealmType(c.Realm)
+                    && (c.RealmPicked || CharacterMerge.FileNamesRealm(listMeMap, c) || !CharacterMerge.FileHasName(listMeMap, c.Name));
+                bool picked = realmPicked && ListRules.IsValidFaction(c.Faction);
+                string status = GetCharacterStatus(c, listMe, picked);
+
+                if (!_rows.TryGetValue(c.Name, out CharacterRow? r))
+                {
+                    r = CreateRow(c.Name);
+                    _rows[c.Name] = r;
+                }
+                r.Choice = c;
+                // A character seen for the first time is saved when the player picks something for it.
+                r.IsNew = newChars.Contains(c);
+                changed |= UpdateRow(r, listMe, realmPicked, picked, status, statusWidth);
+                wanted.Add(r);
+
+                _charBoxes[c.Name] = r.Box;
+                _charStatuses[c.Name] = status;
+                _sideBoxes[c.Name] = r.Side;
+                _roleBoxes[c.Name] = r.Role;
+                _realmBoxes[c.Name] = r.Realm;
+                _shownRows.Add(new ShownCharacter(r.ShownName, r.Realm.SelectedItem as string ?? string.Empty, r.Side.SelectedItem as string ?? string.Empty,
+                    r.Role.SelectedItem as string ?? string.Empty, r.Box.Enabled, r.Box.Checked, status));
             }
-
-            string shownName = CharacterName.Display(c.Name);
-            var cb = new DarkCheckBox { Text = shownName, Enabled = listMe && (picked || c.Ticked), Checked = listMe && c.Ticked, Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
-            bool reverting = false;
-            cb.CheckedChanged += async (_, _) =>
-            {
-                if (reverting) return;
-                if (cb.Checked && c.Role == "c")
-                {
-                    using var dlg = new ClickerConfirmDialog(shownName);
-                    if (!_showClickerConfirm(dlg))
-                    {
-                        reverting = true;
-                        cb.Checked = false;
-                        reverting = false;
-                        return;
-                    }
-                }
-                KeepIfNew(); // a character whose realm type and side the file says can be ticked with nothing picked by hand
-                c.Ticked = cb.Checked;
-                if (cb.Checked) _engine.Settings.PendingForget = false;
-                c.PendingOff = !cb.Checked && (c.WasListed || c.SentUnconfirmed || c.PendingOff);
-                _engine.SaveSettings();
-                if (!_engine.Settings.Paused) await _engine.SyncAsync();
-                RefreshView();
-            };
-
-            // Realm type, side and role can always be changed after setup: the game often names no realm and never the side.
-            var realmBox = new DarkComboBox { Name = $"realmBox_{c.Name}", Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 14, 4) };
-            if (!realmPicked) realmBox.Items.Add(FirstRunWindow.PickRealm);
-            foreach (string rt in ListRules.RealmTypes) realmBox.Items.Add(rt);
-            realmBox.SelectedIndex = realmPicked ? realmBox.Items.IndexOf(c.Realm) : 0;
-            realmBox.SizeToItems(96);
-            var sideBox = new DarkComboBox { Name = $"sideBox_{c.Name}", Margin = new Padding(0, 2, 14, 4) };
-            bool sidePicked = ListRules.IsValidFaction(c.Faction);
-            if (!sidePicked) sideBox.Items.Add(FirstRunWindow.PickSide);
-            sideBox.Items.AddRange(["Horde", "Alliance"]);
-            sideBox.SelectedIndex = !sidePicked ? 0 : c.Faction == "A" ? 1 : 0;
-            sideBox.SizeToItems(96);
-            var roleBox = new DarkComboBox { Name = $"roleBox_{c.Name}", Margin = new Padding(0, 2, 14, 4) };
-            roleBox.Items.AddRange(["Driver", "Rider", "Clicker"]);
-            roleBox.SelectedIndex = c.Role switch { "d" => 0, "c" => 2, _ => 1 };
-            roleBox.SizeToItems(96);
-
-            int shownRealm = realmBox.SelectedIndex;
-            realmBox.SelectedIndexChanged += (_, _) =>
-            {
-                if (realmBox.SelectedIndex < 0 || realmBox.SelectedIndex == shownRealm) return;
-                if (realmBox.SelectedItem is not string rt || !ListRules.IsValidRealmType(rt)) return;
-                shownRealm = realmBox.SelectedIndex;
-                _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left behind
-                KeepIfNew();
-                c.ChangeRealm(rt);
-                SaveCharacterEdit();
-            };
-            int shownSide = sideBox.SelectedIndex;
-            sideBox.SelectedIndexChanged += (_, _) =>
-            {
-                if (sideBox.SelectedIndex < 0 || sideBox.SelectedIndex == shownSide) return;
-                string? side = (sideBox.SelectedItem as string) switch { "Horde" => "H", "Alliance" => "A", _ => null };
-                if (side is null) return;
-                shownSide = sideBox.SelectedIndex;
-                _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left on the old side
-                KeepIfNew();
-                c.ChangeSide(side);
-                SaveCharacterEdit();
-            };
-            int shownRole = roleBox.SelectedIndex;
-            bool revertingRole = false;
-            roleBox.SelectedIndexChanged += (_, _) =>
-            {
-                if (revertingRole || roleBox.SelectedIndex < 0 || roleBox.SelectedIndex == shownRole) return;
-                if (roleBox.SelectedIndex == 2 && cb.Checked)
-                {
-                    using var dlg = new ClickerConfirmDialog(shownName);
-                    if (!_showClickerConfirm(dlg))
-                    {
-                        revertingRole = true;
-                        roleBox.SelectedIndex = shownRole;
-                        revertingRole = false;
-                        return;
-                    }
-                }
-                shownRole = roleBox.SelectedIndex;
-                _engine.Settings.KeepEachCharacterOnce();
-                KeepIfNew();
-                c.ChangeRole(shownRole switch { 0 => "d", 2 => "c", _ => "r" });
-                SaveCharacterEdit();
-            };
-
-            TagLabel statusTag = !listMe
-                ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#13131F"), WuberTheme.Dim, WuberTheme.Iron)
-                : (status == "On the list"
-                    ? WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#2D2610"), WuberTheme.Gold, ColorTranslator.FromHtml("#4D4020"))
-                    : WuberTheme.CreateTag(status, ColorTranslator.FromHtml("#1B1B2A"), WuberTheme.Muted, WuberTheme.Iron));
-            statusTag.Name = $"statusTag_{c.Name}";
-            statusTag.MinimumSize = new Size(statusWidth, 0);
-            statusTag.Anchor = AnchorStyles.Left;
-            statusTag.Margin = new Padding(0, 3, 0, 3);
-
-            _charsTable.Controls.Add(cb, 0, row);
-            _charsTable.Controls.Add(realmBox, 1, row);
-            _charsTable.Controls.Add(sideBox, 2, row);
-            _charsTable.Controls.Add(roleBox, 3, row);
-            _charsTable.Controls.Add(statusTag, 4, row);
-            _charBoxes[c.Name] = cb;
-            _charStatuses[c.Name] = status;
-            _sideBoxes[c.Name] = sideBox;
-            _roleBoxes[c.Name] = roleBox;
-            _realmBoxes[c.Name] = realmBox;
-            _shownRows.Add(new ShownCharacter(shownName, realmBox.SelectedItem as string ?? string.Empty, sideBox.SelectedItem as string ?? string.Empty,
-                roleBox.SelectedItem as string ?? string.Empty, cb.Enabled, cb.Checked, status));
-            row++;
+            changed |= PlaceRows(wanted);
         }
-        _charsTable.RowCount = row;
-        rebuilding.Dispose();
+        finally
+        {
+            // A redraw that changed no text or size on the rows lays nothing out again: that layout was most of what was left.
+            _charsTable.ResumeLayout(changed);
+            rebuilding.Changed = changed;
+            rebuilding.Dispose();
+        }
 
         int totalNames = 0;
         List<string> listLines;
@@ -480,6 +375,251 @@ public sealed class MainWindow : ThemedForm
                 ? "Take all my names off is waiting to send."
                 : $"Take all my names off is waiting to send. {lastSent}")
             : lastSent;
+    }
+
+    private static readonly string[] TableHeaders = ["CHARACTER", "REALM TYPE", "SIDE", "ROLE", "STATUS"];
+    private static readonly Dictionary<string, int> StatusWidths = new(StringComparer.Ordinal);
+
+    // The status tags all get the width of the longest one. The tag font never changes, so each text is measured once.
+    private static int StatusWidth(string status)
+    {
+        if (!StatusWidths.TryGetValue(status, out int w))
+        {
+            w = TextRenderer.MeasureText(status, WuberTheme.EyebrowFont).Width + 16;
+            StatusWidths[status] = w;
+        }
+        return w;
+    }
+
+    private void AddTableHeaders()
+    {
+        _charsTable.SuspendLayout();
+        _charsTable.ColumnStyles.Clear();
+        _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 4; i++) _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int c = 0; c < TableHeaders.Length; c++)
+        {
+            _charsTable.Controls.Add(new Label
+            {
+                Text = TableHeaders[c],
+                AutoSize = true,
+                Font = WuberTheme.EyebrowFont,
+                ForeColor = WuberTheme.Dim,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 0, c == TableHeaders.Length - 1 ? 0 : 14, 6)
+            }, c, 0);
+        }
+        _charsTable.RowCount = 1;
+        _charsTable.ResumeLayout(false);
+    }
+
+    /// <summary>One character's row: its tick box, three pickers and status tag, kept from one redraw to the next.</summary>
+    private sealed class CharacterRow(string key, DarkCheckBox box, DarkComboBox realm, DarkComboBox side, DarkComboBox role, TagLabel status)
+    {
+        public string Key { get; } = key;
+        public DarkCheckBox Box { get; } = box;
+        public DarkComboBox Realm { get; } = realm;
+        public DarkComboBox Side { get; } = side;
+        public DarkComboBox Role { get; } = role;
+        public TagLabel Status { get; } = status;
+        public CharacterChoice Choice { get; set; } = null!;
+        public string ShownName { get; set; } = string.Empty;
+        public bool IsNew { get; set; }
+        /// <summary>True while the redraw itself sets the boxes: those changes are not the player's.</summary>
+        public bool Updating { get; set; }
+        public int ShownRealm { get; set; }
+        public int ShownSide { get; set; }
+        public int ShownRole { get; set; }
+        public Control[] Controls => [Box, Realm, Side, Role, Status];
+    }
+
+    private readonly Dictionary<string, CharacterRow> _rows = new(StringComparer.OrdinalIgnoreCase);
+    private List<CharacterRow> _rowOrder = new();
+
+    private void KeepIfNew(CharacterRow r)
+    {
+        if (!r.IsNew) return;
+        r.IsNew = false;
+        _engine.Settings.Characters.Add(r.Choice);
+    }
+
+    private CharacterRow CreateRow(string name)
+    {
+        var cb = new DarkCheckBox { Anchor = AnchorStyles.Left, Margin = new Padding(0, 3, 14, 3) };
+        var realmBox = new DarkComboBox { Name = $"realmBox_{name}", Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 14, 4) };
+        var sideBox = new DarkComboBox { Name = $"sideBox_{name}", Margin = new Padding(0, 2, 14, 4) };
+        var roleBox = new DarkComboBox { Name = $"roleBox_{name}", Margin = new Padding(0, 2, 14, 4) };
+        var statusTag = WuberTheme.CreateTag(string.Empty, StatusOffBg, WuberTheme.Dim, WuberTheme.Iron);
+        statusTag.Name = $"statusTag_{name}";
+        statusTag.Anchor = AnchorStyles.Left;
+        statusTag.Margin = new Padding(0, 3, 0, 3);
+        var r = new CharacterRow(name, cb, realmBox, sideBox, roleBox, statusTag);
+
+        cb.CheckedChanged += async (_, _) =>
+        {
+            if (r.Updating) return;
+            CharacterChoice c = r.Choice;
+            if (cb.Checked && c.Role == "c")
+            {
+                using var dlg = new ClickerConfirmDialog(r.ShownName);
+                if (!_showClickerConfirm(dlg))
+                {
+                    r.Updating = true;
+                    cb.Checked = false;
+                    r.Updating = false;
+                    return;
+                }
+            }
+            KeepIfNew(r); // a character whose realm type and side the file says can be ticked with nothing picked by hand
+            c.Ticked = cb.Checked;
+            if (cb.Checked) _engine.Settings.PendingForget = false;
+            c.PendingOff = !cb.Checked && (c.WasListed || c.SentUnconfirmed || c.PendingOff);
+            _engine.SaveSettings();
+            if (!_engine.Settings.Paused) await _engine.SyncAsync();
+            RefreshView();
+        };
+
+        // Realm type, side and role can always be changed after setup: the game often names no realm and never the side.
+        realmBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (r.Updating || realmBox.SelectedIndex < 0 || realmBox.SelectedIndex == r.ShownRealm) return;
+            if (realmBox.SelectedItem is not string rt || !ListRules.IsValidRealmType(rt)) return;
+            r.ShownRealm = realmBox.SelectedIndex;
+            _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left behind
+            KeepIfNew(r);
+            r.Choice.ChangeRealm(rt);
+            SaveCharacterEdit();
+        };
+        sideBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (r.Updating || sideBox.SelectedIndex < 0 || sideBox.SelectedIndex == r.ShownSide) return;
+            string? side = (sideBox.SelectedItem as string) switch { "Horde" => "H", "Alliance" => "A", _ => null };
+            if (side is null) return;
+            r.ShownSide = sideBox.SelectedIndex;
+            _engine.Settings.KeepEachCharacterOnce(); // before the change: afterwards a saved twin would be left on the old side
+            KeepIfNew(r);
+            r.Choice.ChangeSide(side);
+            SaveCharacterEdit();
+        };
+        roleBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (r.Updating || roleBox.SelectedIndex < 0 || roleBox.SelectedIndex == r.ShownRole) return;
+            if (roleBox.SelectedIndex == 2 && cb.Checked)
+            {
+                using var dlg = new ClickerConfirmDialog(r.ShownName);
+                if (!_showClickerConfirm(dlg))
+                {
+                    r.Updating = true;
+                    roleBox.SelectedIndex = r.ShownRole;
+                    r.Updating = false;
+                    return;
+                }
+            }
+            r.ShownRole = roleBox.SelectedIndex;
+            _engine.Settings.KeepEachCharacterOnce();
+            KeepIfNew(r);
+            r.Choice.ChangeRole(r.ShownRole switch { 0 => "d", 2 => "c", _ => "r" });
+            SaveCharacterEdit();
+        };
+        return r;
+    }
+
+    private static readonly Color StatusOffBg = ColorTranslator.FromHtml("#13131F");
+    private static readonly Color StatusOnBg = ColorTranslator.FromHtml("#2D2610");
+    private static readonly Color StatusOnBorder = ColorTranslator.FromHtml("#4D4020");
+    private static readonly Color StatusOtherBg = ColorTranslator.FromHtml("#1B1B2A");
+    private static readonly string[] SideItems = ["Horde", "Alliance"];
+    private static readonly string[] SideItemsUnpicked = [FirstRunWindow.PickSide, "Horde", "Alliance"];
+    private static readonly string[] RoleItems = ["Driver", "Rider", "Clicker"];
+    private static readonly string[] RealmItems = [.. ListRules.RealmTypes];
+    private static readonly string[] RealmItemsUnpicked = [FirstRunWindow.PickRealm, .. ListRules.RealmTypes];
+
+    // Sets the row to what the character now says. Only what differs is touched, so an unchanged row costs next to nothing.
+    /// <returns>True when the row needs laying out again: a text, a list of choices or a size changed. A tick, a pick or
+    /// a colour only repaints the box it is on.</returns>
+    private static bool UpdateRow(CharacterRow r, bool listMe, bool realmPicked, bool picked, string status, int statusWidth)
+    {
+        CharacterChoice c = r.Choice;
+        bool changed = false;
+        r.Updating = true;
+        try
+        {
+            r.ShownName = CharacterName.Display(c.Name);
+            if (r.Box.Text != r.ShownName) { r.Box.Text = r.ShownName; changed = true; }
+            bool enabled = listMe && (picked || c.Ticked);
+            if (r.Box.Enabled != enabled) r.Box.Enabled = enabled;
+            bool ticked = listMe && c.Ticked;
+            if (r.Box.Checked != ticked) r.Box.Checked = ticked;
+
+            changed |= SetItems(r.Realm, realmPicked ? RealmItems : RealmItemsUnpicked);
+            SetIndex(r.Realm, realmPicked ? r.Realm.Items.IndexOf(c.Realm) : 0);
+            r.ShownRealm = r.Realm.SelectedIndex;
+            bool sidePicked = ListRules.IsValidFaction(c.Faction);
+            changed |= SetItems(r.Side, sidePicked ? SideItems : SideItemsUnpicked);
+            SetIndex(r.Side, !sidePicked ? 0 : c.Faction == "A" ? 1 : 0);
+            r.ShownSide = r.Side.SelectedIndex;
+            changed |= SetItems(r.Role, RoleItems);
+            SetIndex(r.Role, c.Role switch { "d" => 0, "c" => 2, _ => 1 });
+            r.ShownRole = r.Role.SelectedIndex;
+
+            if (!listMe) changed |= r.Status.SetLook(status, StatusOffBg, WuberTheme.Dim, WuberTheme.Iron);
+            else if (status == "On the list") changed |= r.Status.SetLook(status, StatusOnBg, WuberTheme.Gold, StatusOnBorder);
+            else changed |= r.Status.SetLook(status, StatusOtherBg, WuberTheme.Muted, WuberTheme.Iron);
+            var min = new Size(statusWidth, 0);
+            if (r.Status.MinimumSize != min) { r.Status.MinimumSize = min; changed = true; }
+        }
+        finally { r.Updating = false; }
+        return changed;
+    }
+
+    private static bool SetItems(DarkComboBox box, string[] items)
+    {
+        if (box.Items.Count == items.Length)
+        {
+            bool same = true;
+            for (int i = 0; i < items.Length && same; i++) same = Equals(box.Items[i], items[i]);
+            if (same) return false;
+        }
+        box.BeginUpdate();
+        box.Items.Clear();
+        box.Items.AddRange(items);
+        box.EndUpdate();
+        box.SizeToItems(96);
+        return true;
+    }
+
+    private static void SetIndex(ComboBox box, int index)
+    {
+        if (box.SelectedIndex != index) box.SelectedIndex = index;
+    }
+
+    // Puts the rows in the table in the order given. When it is the order already there, nothing moves; rows of
+    // characters no longer shown are taken off and freed after the current message (the click that asked for the
+    // redraw can belong to one of them).
+    /// <returns>True when rows were added, taken off or moved.</returns>
+    private bool PlaceRows(List<CharacterRow> wanted)
+    {
+        if (wanted.SequenceEqual(_rowOrder)) return false;
+        var keep = new HashSet<CharacterRow>(wanted);
+        var gone = new List<Control>();
+        foreach (CharacterRow old in _rowOrder)
+        {
+            foreach (Control ctrl in old.Controls) _charsTable.Controls.Remove(ctrl);
+            if (keep.Contains(old)) continue;
+            _rows.Remove(old.Key);
+            gone.AddRange(old.Controls);
+        }
+        int row = 1;
+        foreach (CharacterRow r in wanted)
+        {
+            Control[] cells = r.Controls;
+            for (int col = 0; col < cells.Length; col++) _charsTable.Controls.Add(cells[col], col, row);
+            row++;
+        }
+        _charsTable.RowCount = row;
+        _rowOrder = wanted;
+        WuberTheme.DisposeAfterMessage(_charsTable, gone);
+        return true;
     }
 
     private string GetCharacterStatus(CharacterChoice c, bool listMe, bool picked = true)

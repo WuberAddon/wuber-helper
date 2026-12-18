@@ -17,6 +17,13 @@ internal static class WuberTheme
         var removed = new Control[parent.Controls.Count];
         parent.Controls.CopyTo(removed, 0);
         parent.Controls.Clear();
+        DisposeAfterMessage(parent, removed);
+    }
+
+    /// <summary>Frees controls already taken off <paramref name="parent"/>, after the current message when it can.</summary>
+    internal static void DisposeAfterMessage(Control parent, IReadOnlyList<Control> removed)
+    {
+        if (removed.Count == 0) return;
         void DisposeRemoved() { foreach (Control c in removed) c.Dispose(); }
         if (parent.IsHandleCreated && !parent.IsDisposed)
         {
@@ -157,9 +164,20 @@ internal sealed class DarkCheckBox : CheckBox
         Cursor = Cursors.Hand;
     }
 
+    private string? _measuredText;
+    private Font? _measuredFont;
+    private Size _measuredSize;
+
     public override Size GetPreferredSize(Size proposedSize)
     {
-        Size textSz = string.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+        // Layout asks often; the text is measured again only when it or the font changed.
+        if (!ReferenceEquals(_measuredText, Text) || !ReferenceEquals(_measuredFont, Font))
+        {
+            _measuredText = Text;
+            _measuredFont = Font;
+            _measuredSize = string.IsNullOrEmpty(Text) ? Size.Empty : TextRenderer.MeasureText(Text, Font);
+        }
+        Size textSz = _measuredSize;
         int w = BoxSize + (string.IsNullOrEmpty(Text) ? 0 : Gap + textSz.Width) + 4;
         int h = Math.Max(BoxSize + 4, textSz.Height + 4);
         return new Size(w, h);
@@ -303,7 +321,7 @@ internal sealed class DarkComboBox : ComboBox
 
 internal sealed class TagLabel : Label
 {
-    private readonly Color _border;
+    private Color _border;
 
     public TagLabel(string text, Color bg, Color fg, Color border)
     {
@@ -317,6 +335,22 @@ internal sealed class TagLabel : Label
         UseMnemonic = false;
         Padding = new Padding(6, 3, 6, 3);
         Margin = new Padding(0, 2, 0, 2);
+    }
+
+    /// <summary>Changes the text and colours, touching only what differs.</summary>
+    /// <returns>True when the text changed (and with it, maybe, the size); colours only repaint.</returns>
+    public bool SetLook(string text, Color bg, Color fg, Color border)
+    {
+        bool textChanged = false;
+        if (Text != text) { Text = text; textChanged = true; }
+        if (BackColor != bg) BackColor = bg;
+        if (ForeColor != fg) ForeColor = fg;
+        if (_border != border)
+        {
+            _border = border;
+            Invalidate();
+        }
+        return textChanged;
     }
 
     protected override void OnPaint(PaintEventArgs e)

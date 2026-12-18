@@ -33,7 +33,8 @@ Only six things are sent:
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 
 ## What's new in this version
-- The Helper stays light when it runs for days: no slow build-up of memory or window resources.
+- The window refreshes much faster, and opens a little faster.
+- It uses less memory and fewer window resources while it runs in the tray.
 - While its window is closed to the tray or minimised, it uses next to no processor time.
 
 ## Links

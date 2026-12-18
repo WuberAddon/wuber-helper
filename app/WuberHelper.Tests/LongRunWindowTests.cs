@@ -30,12 +30,13 @@ public sealed class LongRunWindowTests
         public DateTimeOffset? LastFetchedAt => null;
         public IReadOnlyList<string> ReadSendLog() => [];
         public void SetPaused(bool paused) => Settings.Paused = paused;
-        public Task<bool> SyncAsync(CancellationToken ct = default) => Task.FromResult(true);
+        public int Syncs, Saves;
+        public Task<bool> SyncAsync(CancellationToken ct = default) { Syncs++; return Task.FromResult(true); }
         public Task<bool> RefreshAsync(CancellationToken ct = default) => Task.FromResult(true);
         public Task<ApiResponse> ForgetAsync(CancellationToken ct = default) => Task.FromResult(new ApiResponse(true, 200, null));
         public void UpdateGameFolder(string? folder) { }
         public IReadOnlyList<AccountSnapshot> ReadSnapshots() => [];
-        public void SaveSettings() { }
+        public void SaveSettings() => Saves++;
     }
 
     private sealed class NoStartup : IStartupRegistry
@@ -89,6 +90,87 @@ public sealed class LongRunWindowTests
             Assert.True(userAfter <= user + 10, $"window handles grew from {user} to {userAfter} over 40 redraws");
             Assert.True(gdiAfter <= gdi + 10, $"drawing handles grew from {gdi} to {gdiAfter} over 40 redraws");
             Assert.Equal(3, window.ShownRows.Count);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_Redraw_KeepsTheRowsAndChangesOnlyWhatDiffers()
+    {
+        RunSta(() =>
+        {
+            HelperSettings settings = ThreeCharacters();
+            var engine = new Engine(settings);
+            using var window = new MainWindow(engine, new NoStartup());
+            window.StartPosition = FormStartPosition.Manual;
+            window.Location = new Point(-20000, -20000);
+            window.Show();
+            Application.DoEvents();
+            CheckBox ivo = window.GetCharacterCheckBox("ivo brightwater")!;
+            ComboBox lenaRole = window.GetCharacterRoleComboBox("lena duskmoor")!;
+            ComboBox pimSide = window.GetCharacterSideComboBox("pim oakhollow")!;
+            int saves = engine.Saves, syncs = engine.Syncs;
+
+            // Redrawn with nothing new: the same boxes, and setting them is not taken for the player's own clicks.
+            for (int i = 0; i < 5; i++) { window.RefreshView(); Application.DoEvents(); }
+            Assert.Same(ivo, window.GetCharacterCheckBox("ivo brightwater"));
+            Assert.Same(lenaRole, window.GetCharacterRoleComboBox("lena duskmoor"));
+            Assert.Equal((saves, syncs), (engine.Saves, engine.Syncs));
+
+            // Changed elsewhere (a sync, the saved files): the same boxes show the new state, still without a save or sync.
+            settings.Characters[0].Ticked = false;
+            settings.Characters[1].Role = "c";
+            settings.Characters[2].Faction = "H";
+            window.RefreshView();
+            Application.DoEvents();
+            Assert.Same(ivo, window.GetCharacterCheckBox("ivo brightwater"));
+            Assert.False(ivo.Checked);
+            Assert.Equal("Clicker", lenaRole.SelectedItem);
+            Assert.Equal("Horde", pimSide.SelectedItem);
+            Assert.Equal((saves, syncs), (engine.Saves, engine.Syncs));
+            IReadOnlyList<ShownCharacter> rows = window.ShownRows;
+            Assert.Equal(["Clicker", "Horde"], new[] { rows[1].RoleText, rows[2].SideText });
+
+            // The player's own pick still counts as one.
+            lenaRole.SelectedIndex = 1;
+            Application.DoEvents();
+            Assert.Equal("r", settings.Characters[1].Role);
+            Assert.True(engine.Saves > saves);
+            window.AllowClose = true;
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void MainWindow_Redraw_AddsAndTakesOffRowsInOrder()
+    {
+        RunSta(() =>
+        {
+            HelperSettings settings = ThreeCharacters();
+            using var window = new MainWindow(new Engine(settings), new NoStartup());
+            window.StartPosition = FormStartPosition.Manual;
+            window.Location = new Point(-20000, -20000);
+            window.Show();
+            Application.DoEvents();
+            CheckBox lena = window.GetCharacterCheckBox("lena duskmoor")!;
+            CheckBox pim = window.GetCharacterCheckBox("pim oakhollow")!;
+
+            settings.Characters.RemoveAt(1); // lena
+            settings.Characters.Insert(0, new CharacterChoice { Name = "rook ashvale", Realm = "EU-PvP", Faction = "A", Role = "r", RealmPicked = true });
+            window.RefreshView();
+            Application.DoEvents();
+
+            Assert.Equal(["rook ashvale", "ivo brightwater", "pim oakhollow"],
+                window.ShownRows.Select(r => r.Name.ToLowerInvariant()).ToArray());
+            Assert.Null(window.GetCharacterCheckBox("lena duskmoor"));
+            Assert.True(lena.IsDisposed, "a row taken off is freed");
+            Assert.Same(pim, window.GetCharacterCheckBox("pim oakhollow"));
+            TableLayoutPanel table = window.Controls.Find("charsTable", true).OfType<TableLayoutPanel>().Single();
+            Assert.Equal(4, table.RowCount); // the headings and three rows
+            Assert.Same(window.GetCharacterCheckBox("rook ashvale"), table.GetControlFromPosition(0, 1));
+            Assert.Same(pim, table.GetControlFromPosition(0, 3));
+            Assert.Equal(5 * 4, table.Controls.Count);
+            window.AllowClose = true;
+            window.Close();
         });
     }
 

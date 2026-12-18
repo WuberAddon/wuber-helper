@@ -1,9 +1,10 @@
 A small Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers as soon as you log in. It never touches the running game, and needs no account.
 
 ## What's new
-- The Helper now stays light when it runs for days in the tray: it no longer slowly builds up memory and window resources each time it refreshes.
+- The Helper's window refreshes much faster, and opens a little faster.
+- It uses less memory and fewer window resources while it runs in the tray.
 - While its window is closed to the tray or minimised, the moving portal stops, so the Helper uses next to no processor time.
-- Your saved game files are only read again when the game has changed them, and checking whether the game is running costs less.
+- Your saved game files are only read again when the game has changed them, and checking whether the game is running uses less memory.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.
