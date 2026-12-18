@@ -2,7 +2,7 @@ A small Windows app for the Wuber addon. It keeps the shared driver list fresh, 
 
 ## What's new
 - The Helper's window refreshes much faster, and opens a little faster.
-- It uses less memory and fewer window resources while it runs in the tray.
+- It uses less memory while it runs in the tray, and its window resources stay steady instead of rising and falling each time it refreshes.
 - While its window is closed to the tray or minimised, the moving portal stops, so the Helper uses next to no processor time.
 - Your saved game files are only read again when the game has changed them, and checking whether the game is running uses less memory.
 

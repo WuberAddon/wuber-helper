@@ -34,7 +34,7 @@ Only six things are sent:
 
 ## What's new in this version
 - The window refreshes much faster, and opens a little faster.
-- It uses less memory and fewer window resources while it runs in the tray.
+- It uses less memory in the tray, and its window resources stay steady instead of rising and falling each time it refreshes.
 - While its window is closed to the tray or minimised, it uses next to no processor time.
 
 ## Links
