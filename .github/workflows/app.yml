@@ -56,3 +56,5 @@ jobs:
           dotnet publish app/WuberHelper.Linux/WuberHelper.Linux.csproj -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o "$RUNNER_TEMP/wh-linux"
           expected=$(grep -oPm1 '(?<=<Version>)[^<]+' app/WuberHelper/WuberHelper.csproj)
           test "$("$RUNNER_TEMP/wh-linux/wuber-helper" --version)" = "$expected"
+      - name: Start it on a virtual screen and check it is still running after 10 seconds
+        run: xvfb-run -a sh -c '"$0" & pid=$!; sleep 10; kill -0 $pid && kill $pid' "$RUNNER_TEMP/wh-linux/wuber-helper"

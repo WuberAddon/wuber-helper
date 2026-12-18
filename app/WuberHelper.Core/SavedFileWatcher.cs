@@ -25,14 +25,49 @@ public sealed class SavedFileWatcher : IDisposable
             FileSystemWatcher fsw = new(dir!)
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
-                IncludeSubdirectories = false,
-                EnableRaisingEvents = true
+                IncludeSubdirectories = false
             };
             fsw.Changed += OnFsEvent;
             fsw.Created += OnFsEvent;
             fsw.Renamed += OnRenamed;
             fsw.Error += OnError;
             _watchers.Add(fsw);
+            try { fsw.EnableRaisingEvents = true; }
+            catch (IOException)
+            {
+                // Linux allows each user 128 inotify instances by default, and Steam, browsers and editors use them up.
+                _lastSeen = _watchedPaths.ToDictionary(p => p, Stamp);
+                _poll ??= new Timer(_ => Poll(), null, PollEvery, PollEvery);
+            }
+        }
+    }
+
+    private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(5);
+    private Timer? _poll;
+    private Dictionary<string, (DateTime, long)> _lastSeen = new();
+
+    private static (DateTime, long) Stamp(string path)
+    {
+        try
+        {
+            FileInfo fi = new(path);
+            return fi.Exists ? (fi.LastWriteTimeUtc, fi.Length) : default;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The game replaces the file while saving; the next look sees the new one.
+            return default;
+        }
+    }
+
+    private void Poll()
+    {
+        foreach (string path in _watchedPaths)
+        {
+            (DateTime, long) now = Stamp(path);
+            if (_lastSeen.TryGetValue(path, out var before) && before == now) continue;
+            _lastSeen[path] = now;
+            Schedule(path);
         }
     }
 
@@ -113,6 +148,7 @@ public sealed class SavedFileWatcher : IDisposable
                 fsw.Dispose();
             }
             _watchers.Clear();
+            _poll?.Dispose();
             foreach (Timer t in _timers.Values)
             {
                 t.Dispose();

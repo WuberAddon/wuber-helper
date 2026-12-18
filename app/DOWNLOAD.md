@@ -11,13 +11,13 @@ The Wuber Helper is a small open-source tray app for Windows and Linux for the W
 
 ### On Linux
 
-The Helper also runs on Linux, next to the game in Wine, Lutris or Steam.
+The Helper runs on Linux with glibc or musl, x64 or arm64, on X11, and on Wayland with XWayland. It needs no libicu and no GTK.
 
-1. Download `WuberHelper-<version>-linux-x64.tar.gz` from the release page.
+1. Download the tarball for your PC from the release page: `linux-x64` for most PCs and the Steam Deck, `linux-musl-x64` for Alpine and other musl systems, `linux-arm64` for ARM.
 2. Unpack it anywhere and run `./wuber-helper`.
-3. It looks in the usual Wine, Lutris and Steam folders. If your game is somewhere else, press **Show me your World of Warcraft folder**.
+3. It finds the game however you installed it: plain Wine, Lutris, Bottles, Heroic, Faugus, PlayOnLinux, CrossOver, or Battle.net added to Steam, also from Flathub or Snap and on another drive. While World of Warcraft is running it is found wherever it is. If neither works, press **Show me your World of Warcraft folder**.
 
-The tray icon needs a desktop with a system tray (KDE, or GNOME with the AppIndicator extension).
+Without a system tray (GNOME without the AppIndicator extension), run `./wuber-helper` again to bring its window back.
 To check the download, run `sha256sum WuberHelper-<version>-linux-x64.tar.gz` and compare it with the `.sha256` file.
 
 ## What it reads, and what never leaves your PC
@@ -42,7 +42,7 @@ It never sends your account folder name, file paths, gold, rides, notes, blocks,
 
 ## How long a change takes
 
-- A change is on the list within about a minute. Your Helper checks for changes when World of Warcraft starts, then every 15 minutes while it runs, and every three hours while it is closed (it looks at the names of running programs only to see whether the game is open). The game loads them at your next login or `/reload`.
+- A change is on the list within about a minute. Your Helper checks for changes when World of Warcraft starts, then every 15 minutes while it runs, and every three hours while it is closed (it looks at the names of running programs only to see whether the game is open; on Linux it also reads the game's own Windows path and Wine prefix, to find the game folder). The game loads them at your next login or `/reload`.
 - If a quick update is ever missed, the list is rebuilt anyway within **15 minutes**.
 - Copies already packaged inside addon downloads stay until the next addon release.
 - Any character not confirmed by a Helper for **30 days** is removed automatically.

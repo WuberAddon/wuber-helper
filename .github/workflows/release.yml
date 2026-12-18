@@ -132,7 +132,16 @@ jobs:
 
   linux:
     needs: release
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-latest
+          - rid: linux-musl-x64  # Alpine, Void (musl) and others without glibc
+            runner: ubuntu-latest
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
       id-token: write
@@ -148,23 +157,30 @@ jobs:
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - name: Run tests
+        if: matrix.rid != 'linux-musl-x64'
         run: dotnet test app/WuberHelper.Core.Tests
 
       - name: Publish single-file executable
         run: >
           dotnet publish app/WuberHelper.Linux/WuberHelper.Linux.csproj
-          -c Release -r linux-x64 --self-contained
+          -c Release -r ${{ matrix.rid }} --self-contained
           -p:PublishSingleFile=true
           -p:EnableCompressionInSingleFile=true
           -p:Version=${{ env.VERSION }}
           -o release-out/publish
 
       - name: Smoke-test --version
-        run: test "$(release-out/publish/wuber-helper --version)" = "$VERSION"
+        run: |
+          if [ "${{ matrix.rid }}" = linux-musl-x64 ]; then
+            actual=$(docker run --rm -v "$PWD/release-out/publish:/p:ro" alpine:3 sh -c "apk add -q libstdc++ && /p/wuber-helper --version")
+          else
+            actual=$(release-out/publish/wuber-helper --version)
+          fi
+          test "$actual" = "$VERSION"
 
       - name: Package tarball and SHA-256 checksum
         run: |
-          name="WuberHelper-$VERSION-linux-x64.tar.gz"
+          name="WuberHelper-$VERSION-${{ matrix.rid }}.tar.gz"
           mkdir -p release-out/stage
           cp release-out/publish/wuber-helper LICENSE app/README.txt release-out/stage/
           tar -czf "release-out/$name" -C release-out/stage .
@@ -173,9 +189,9 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: release-out/WuberHelper-${{ env.VERSION }}-linux-x64.tar.gz
+          subject-path: release-out/WuberHelper-${{ env.VERSION }}-${{ matrix.rid }}.tar.gz
 
       - name: Attach to draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" release-out/WuberHelper-$VERSION-linux-x64.tar.gz* --clobber
+        run: gh release upload "$GITHUB_REF_NAME" release-out/WuberHelper-$VERSION-${{ matrix.rid }}.tar.gz* --clobber

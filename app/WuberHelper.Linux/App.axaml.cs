@@ -46,6 +46,11 @@ public sealed class App : Application
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         timer.Tick += async (_, _) =>
         {
+            if (File.Exists(Program.ShowRequest))
+            {
+                try { File.Delete(Program.ShowRequest); } catch (IOException) { }
+                ShowWindow();
+            }
             _ = CheckForUpdateAsync();
             await PollAsync();
         };
@@ -87,7 +92,12 @@ public sealed class App : Application
 
     private void ShowUpdateInWindow() => (_window as MainWindow)?.ShowUpdate(_updates.Visible, _updates.Dismiss);
 
-    internal static void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    internal static void OpenUrl(string url)
+    {
+        // Needs xdg-open, which a desktop without xdg-utils does not have.
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
 
     private async Task RefreshAndUpdateAsync()
     {
