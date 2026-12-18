@@ -1,8 +1,9 @@
-A small free Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers as soon as you log in. It never touches the running game, and needs no account.
+A small Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers as soon as you log in. It never touches the running game, and needs no account.
 
 ## What's new
-- Your Helper now shares which Wuber chat channels were working, so other players join the right one. Channel names only, never your characters or chats.
-- It asks for the list when the game starts and every 15 minutes while you play, which keeps the free list service within its limits.
+- The Helper now stays light when it runs for days in the tray: it no longer slowly builds up memory and window resources each time it refreshes.
+- While its window is closed to the tray or minimised, the moving portal stops, so the Helper uses next to no processor time.
+- Your saved game files are only read again when the game has changed them, and checking whether the game is running costs less.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.

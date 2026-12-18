@@ -74,6 +74,9 @@ internal static class Program
         return asm.GetName().Version?.ToString(3) ?? string.Empty;
     }
 
+    /// <summary>The error log is kept under this size: past it, it becomes error.old.log (one old copy) and a new one starts.</summary>
+    internal const long ErrorLogMaxBytes = 1024 * 1024;
+
     internal static void LogUnhandledError(string source, Exception ex, string? logPath = null)
     {
         try
@@ -83,6 +86,9 @@ internal static class Program
                 : logPath;
             string? dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var existing = new FileInfo(path);
+            if (existing.Exists && existing.Length >= ErrorLogMaxBytes)
+                File.Move(path, Path.ChangeExtension(path, ".old.log"), overwrite: true);
             File.AppendAllText(path, $"[{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ}] [{source}] {ex}{Environment.NewLine}");
         }
         catch

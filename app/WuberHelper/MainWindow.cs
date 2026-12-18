@@ -252,7 +252,7 @@ public sealed class MainWindow : ThemedForm
             listMeMap[key] = listMeMap.TryGetValue(key, out bool prev) ? prev && rec.ListMe : rec.ListMe;
         }
         IDisposable rebuilding = _charsList.Rebuild();
-        _charsTable.Controls.Clear();
+        WuberTheme.ClearAndDispose(_charsTable);
         _charsTable.ColumnStyles.Clear();
         _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 4; i++) _charsTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -474,7 +474,7 @@ public sealed class MainWindow : ThemedForm
         _listSummaryLabel.Text = string.Join(Environment.NewLine, listLines);
         _portal.SetState(totalNames, paused);
 
-        string lastSent = FormatLastSent(_engine.ReadSendLog().LastOrDefault());
+        string lastSent = FormatLastSent(_engine.ReadLastSent());
         _sentLabel.Text = _engine.Settings.PendingForget
             ? (lastSent == "Nothing sent yet."
                 ? "Take all my names off is waiting to send."

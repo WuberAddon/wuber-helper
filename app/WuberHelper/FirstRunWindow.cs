@@ -126,7 +126,7 @@ public sealed class FirstRunWindow : ThemedForm
     private void Populate()
     {
         IDisposable rebuilding = _rowsList.Rebuild();
-        _rowsPanel.Controls.Clear();
+        WuberTheme.ClearAndDispose(_rowsPanel);
         _rows.Clear();
         _boxes.Clear();
         _roleBoxes.Clear();

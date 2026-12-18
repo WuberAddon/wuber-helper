@@ -33,8 +33,8 @@ Only six things are sent:
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 
 ## What's new in this version
-- Your Helper now shares which Wuber chat channels were working, so other players join the right one.
-- Your Helper asks for the list when the game starts and every 15 minutes while you play.
+- The Helper stays light when it runs for days: no slow build-up of memory or window resources.
+- While its window is closed to the tray or minimised, it uses next to no processor time.
 
 ## Links
 - **Privacy policy URL:** https://wuber.io/privacy/helper/

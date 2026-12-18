@@ -31,6 +31,7 @@ public sealed class SavedFileWatcher : IDisposable
             fsw.Changed += OnFsEvent;
             fsw.Created += OnFsEvent;
             fsw.Renamed += OnRenamed;
+            fsw.Error += OnError;
             _watchers.Add(fsw);
         }
     }
@@ -38,6 +39,39 @@ public sealed class SavedFileWatcher : IDisposable
     private void OnFsEvent(object sender, FileSystemEventArgs e) => Schedule(e.FullPath);
 
     private void OnRenamed(object sender, RenamedEventArgs e) => Schedule(e.FullPath);
+
+    /// <summary>
+    /// Windows dropped changes (its buffer overflowed) or the folder was away for a moment: the watcher is started again
+    /// and every watched file in that folder counts as changed, so nothing the game wrote meanwhile is missed.
+    /// </summary>
+    private void OnError(object sender, ErrorEventArgs e)
+    {
+        if (sender is FileSystemWatcher fsw) Recover(fsw);
+    }
+
+    internal void Recover(FileSystemWatcher fsw)
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            try
+            {
+                fsw.EnableRaisingEvents = false;
+                fsw.EnableRaisingEvents = true;
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or ObjectDisposedException or UnauthorizedAccessException) { }
+        }
+        foreach (string path in _watchedPaths.Where(p => string.Equals(Path.GetDirectoryName(p), Path.GetFullPath(fsw.Path).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)))
+            Schedule(path);
+    }
+
+    /// <summary>For tests: what happens when Windows reports a watcher error.</summary>
+    internal void SimulateErrorForTests()
+    {
+        List<FileSystemWatcher> watchers;
+        lock (_gate) watchers = _watchers.ToList();
+        foreach (FileSystemWatcher fsw in watchers) Recover(fsw);
+    }
 
     private void Schedule(string rawPath)
     {

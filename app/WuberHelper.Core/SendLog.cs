@@ -24,5 +24,29 @@ public sealed class SendLog(string? path = null)
         }
     }
 
+    /// <summary>The newest entry, read from the end of the file: the window shows it on every redraw.</summary>
+    public string? ReadLastLine()
+    {
+        lock (_gate)
+        {
+            if (!File.Exists(FilePath)) return null;
+            using var stream = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            // An entry is at most a 16 KB payload plus its time and status, so the last 64 KB hold the newest one whole.
+            long from = Math.Max(0, stream.Length - TailBytes);
+            stream.Seek(from, SeekOrigin.Begin);
+            using var reader = new StreamReader(stream);
+            string[] lines = reader.ReadToEnd().Split('\n');
+            int first = from > 0 ? 1 : 0; // the first piece may start mid-entry
+            for (int i = lines.Length - 1; i >= first; i--)
+            {
+                string line = lines[i].TrimEnd('\r');
+                if (line.Length > 0) return line;
+            }
+            return null;
+        }
+    }
+
+    private const int TailBytes = 64 * 1024;
+
     public IReadOnlyList<string> ReadLines() { lock (_gate) return File.Exists(FilePath) ? File.ReadAllLines(FilePath) : Array.Empty<string>(); }
 }

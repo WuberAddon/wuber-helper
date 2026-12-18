@@ -6,4 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="WuberHelper.Core.Tests" />
+  </ItemGroup>
+
 </Project>
