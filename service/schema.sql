@@ -65,3 +65,15 @@ CREATE TABLE IF NOT EXISTS channel_reports (
 
 CREATE INDEX IF NOT EXISTS idx_channel_reports_hash ON channel_reports(hash);
 CREATE INDEX IF NOT EXISTS idx_channel_reports_at ON channel_reports(at);
+
+-- Which realm type an install says a numeric server id is, one row per server id and install. Deleted after 60 days.
+CREATE TABLE IF NOT EXISTS server_claims (
+  server_id INTEGER NOT NULL,
+  install_hash TEXT NOT NULL,
+  realm TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (server_id, install_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_server_claims_at ON server_claims(at);
+CREATE INDEX IF NOT EXISTS idx_server_claims_install ON server_claims(install_hash);

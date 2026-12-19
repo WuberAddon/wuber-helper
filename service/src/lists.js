@@ -1,3 +1,4 @@
+import { SERVER_KEEP_SEC } from "./servers.js";
 import { CHANNEL_KEEP_SEC, CHANNEL_WINDOW_SEC, MAX_REPORTS_PER_LIST, aggregateChannels } from "./channels.js";
 import { FACTIONS, REALMS, checkFaction, checkRealm, utcDay } from "./check.js";
 
@@ -90,6 +91,14 @@ export function createD1ListStore(db) {
     },
     async dropChannelReports(before) {
       await q("DELETE FROM channel_reports WHERE at < ?", before).run();
+    },
+    /** Installs per server id and realm type, for the public server table. */
+    async getServerTally() {
+      const res = await q("SELECT server_id, realm, COUNT(*) AS n FROM server_claims GROUP BY server_id, realm").all();
+      return res?.results || [];
+    },
+    async dropServerClaims(before) {
+      await q("DELETE FROM server_claims WHERE at < ?", before).run();
     },
     async saveList(realm, faction, body, made, expectedVer) {
       await q(
@@ -228,6 +237,11 @@ export async function runScheduled({
     await listStore.dropChannelReports?.(nowSec - CHANNEL_KEEP_SEC);
   } catch {
     console.error("channel reports not cleared");
+  }
+  try {
+    await listStore.dropServerClaims?.(nowSec - SERVER_KEEP_SEC);
+  } catch {
+    console.error("server claims not cleared");
   }
   return rebuildDirtyLists({ listStore, nowSec, maxPerRun });
 }

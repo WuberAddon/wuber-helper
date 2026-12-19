@@ -14,6 +14,7 @@ const REQUIRED_METHODS = [
   "dropOlderThan",
   "countVersion",
   "saveChannels",
+  "saveServers",
 ];
 
 /** Verify a store implementation provides every required method. */

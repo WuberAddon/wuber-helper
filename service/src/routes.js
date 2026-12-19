@@ -23,6 +23,7 @@ import {
   utcDay,
 } from "./check.js";
 import { MAX_CHANNEL_ENTRIES, checkChannelEntry } from "./channels.js";
+import { checkServerEntries } from "./servers.js";
 import { isOlder, latestHelper, parseVersion } from "./version.js";
 
 const enc = new TextEncoder();
@@ -390,6 +391,17 @@ export function createHandler({
             await store.saveChannels({ installHash, entries, at: nowSec });
           } catch {
             console.error("channel report not saved");
+          }
+        }
+      }
+      // Which realm type a numeric server id is, as this install says. Never worth failing the send for.
+      if (!dropped && !res.rateLimited && !res.dailyBudget && Array.isArray(d.servers)) {
+        const entries = checkServerEntries(d.servers);
+        if (entries.length > 0) {
+          try {
+            await store.saveServers({ installHash, entries, at: nowSec });
+          } catch {
+            console.error("server claims not saved");
           }
         }
       }

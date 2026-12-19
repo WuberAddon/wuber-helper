@@ -59,4 +59,10 @@ For the channel news and the cache in front of the Worker:
 - After deploying, ask for a list twice: `curl -si https://helper.wuber.io/v1/list/EU-PvE/H.json`. The second answer should show `cf-cache-status: HIT`. Then send its `etag` in `If-None-Match`: the answer should be `304`.
 - A cached answer runs no Worker code and reads nothing from D1, but it may still count towards the free plan's daily requests. Watch the request count in the dashboard.
 
+For the server table (`GET /v1/servers`, filled from the `servers` field of Helper sends):
+
+- Run `npx wrangler d1 execute wuber-helper --remote --file schema.sql` before deploying: it adds the `server_claims` table. Without it the Worker still takes sends, only the claims are not stored and the table stays empty.
+- After deploying: `curl -si https://helper.wuber.io/v1/servers` answers `{"v":1,"made":...,"servers":{}}` with `cache-control: public, max-age=3600`. A server shows up once three installs name the same realm type for it and that realm has more than half of that server's claims.
+- Claims older than 60 days are deleted by the daily cron; `/v1/forget` deletes the install's claims.
+
 To go back to the previous version: `npx wrangler rollback`.
