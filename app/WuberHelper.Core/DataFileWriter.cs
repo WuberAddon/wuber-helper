@@ -3,6 +3,12 @@ using System.Text.RegularExpressions;
 
 namespace WuberHelper.Core;
 
+/// <summary>
+/// Thrown instead of writing a Data.lua the game could not load (a quote, backslash or control character in one of
+/// its strings). It is an IOException, so callers treat it like a failed write: the old file stays as it was.
+/// </summary>
+public sealed class UnsafeDataFileException(string message) : IOException(message);
+
 public static partial class DataFileWriter
 {
     public const int MaxEntriesPerList = 2000;
@@ -195,12 +201,12 @@ public static partial class DataFileWriter
             foreach (var w in rg.OrderBy(w => w.Faction, StringComparer.Ordinal))
             {
                 if (w.List.Channels is not { } news) continue;
-                string live = ChannelNames.IsValid(news.Live) ? $"live = \"{news.Live}\", " : string.Empty;
-                string dead = string.Join(", ", news.Dead.Where(ChannelNames.IsValid).Take(ChannelNames.MaxDead).Select(n => $"\"{n}\""));
+                string live = ChannelNames.IsValid(news.Live) ? $"live = {LuaString(news.Live!)}, " : string.Empty;
+                string dead = string.Join(", ", news.Dead.Where(ChannelNames.IsValid).Take(ChannelNames.MaxDead).Select(LuaString));
                 if (live.Length == 0 && dead.Length == 0) continue;
                 parts.Add($"{w.Faction} = {{ {live}dead = {{{dead}}}, made = {news.Made} }}");
             }
-            if (parts.Count > 0) lines.Add($"    [\"{rg.Key}\"] = {{ {string.Join(", ", parts)} }},\n");
+            if (parts.Count > 0) lines.Add($"    [{LuaString(rg.Key)}] = {{ {string.Join(", ", parts)} }},\n");
         }
         return lines.Count == 0 ? string.Empty : $"  channels = {{\n{string.Concat(lines)}  }},\n";
     }
@@ -236,10 +242,10 @@ public static partial class DataFileWriter
                 if (w.List.Hours is not { Count: > 0 } h) continue;
                 var pairs = w.List.Names.Where(e => e.Role == "d" && w.Written.Contains(e.Name)).Select(e => e.Name).Distinct()
                     .Where(n => h.TryGetValue(n, out string? c) && HoursCode.IsValid(c))
-                    .Select(n => $"[\"{n}\"] = \"{h[n]}\"").ToList();
+                    .Select(n => $"[{LuaString(n)}] = {LuaString(h[n])}").ToList();
                 if (pairs.Count > 0) parts.Add($"{w.Faction} = {{ {string.Join(", ", pairs)} }}");
             }
-            if (parts.Count > 0) lines.Add($"    [\"{rg.Key}\"] = {{ {string.Join(", ", parts)} }},\n");
+            if (parts.Count > 0) lines.Add($"    [{LuaString(rg.Key)}] = {{ {string.Join(", ", parts)} }},\n");
         }
         return lines.Count == 0 ? string.Empty : $"  hours = {{\n{string.Concat(lines)}  }},\n";
     }
@@ -272,27 +278,39 @@ public static partial class DataFileWriter
                     if (lines.Count >= MaxEntriesPerList) break;
                     if (NameValidator.IsValidName(e.Name) && ListRules.IsValidRole(e.Role) && e.LastHeard >= 0 && e.Place >= 0)
                     {
-                        lines.Add($"    \"{e.Name}|{e.Role}|{e.LastHeard}|{e.Place}\",");
+                        lines.Add($"    {LuaString($"{e.Name}|{e.Role}|{e.LastHeard}|{e.Place}")},");
                         names.Add(e.Name);
                     }
                 }
                 written.Add((realm, faction, list, names));
                 blocks.Add($"  {faction} = {{\n{string.Join('\n', lines)}\n  }},");
             }
-            if (blocks.Count > 0) sb.Append($"  [\"{rg.Key}\"] = {{\n{string.Join('\n', blocks)}\n  }},\n");
+            if (blocks.Count > 0) sb.Append($"  [{LuaString(rg.Key)}] = {{\n{string.Join('\n', blocks)}\n  }},\n");
         }
 
         long checkedTs = checkedUnixSeconds ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         // Only digits and dots go into the Lua file.
-        string helper = helperVersion is not null && helperVersion.All(c => char.IsAsciiDigit(c) || c == '.') ? $" helper = \"{helperVersion}\"," : string.Empty;
+        string helper = helperVersion is not null && helperVersion.All(c => char.IsAsciiDigit(c) || c == '.') ? $" helper = {LuaString(helperVersion)}," : string.Empty;
         // The addon drops these from its waiting list. Only well-formed ids go into the Lua file.
         string sentIds = string.Join(',', (feedbackSent ?? []).Where(FeedbackRules.IsValidId));
-        string sent = sentIds.Length > 0 ? $" feedbackSent = \"{sentIds}\"," : string.Empty;
+        string sent = sentIds.Length > 0 ? $" feedbackSent = {LuaString(sentIds)}," : string.Empty;
+        string content = $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}{HoursBlock(written)}{ChannelsBlock(written)}}}\n";
+        WriteDataFile(addonDir, content, beforeSwap);
+    }
+
+    /// <summary>
+    /// Writes Data.lua through Data.lua.new and a swap. Last line of defence: one broken string would make the game
+    /// drop the whole file, so a file that fails EnsureLoadable is not written at all and the old one stays.
+    /// </summary>
+    internal static void WriteDataFile(string addonDir, string content, Action<string>? beforeSwap = null)
+    {
+        EnsureLoadable(content);
+        Encoding utf8 = new UTF8Encoding(false);
         string dataPath = Path.Combine(addonDir, "Data.lua"), newPath = dataPath + ".new";
         MakeWritable(newPath);
         MakeWritable(dataPath);
         MakeWritable(dataPath + ".bak");
-        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}{HoursBlock(written)}{ChannelsBlock(written)}}}\n", utf8);
+        File.WriteAllText(newPath, content, utf8);
         beforeSwap?.Invoke(newPath);
         if (File.Exists(dataPath))
         {
@@ -301,6 +319,27 @@ public static partial class DataFileWriter
             if (File.Exists(bakPath)) File.Delete(bakPath);
         }
         else File.Move(newPath, dataPath);
+    }
+
+    /// <summary>True when the text can sit inside a "..." Lua string as it is: no quote, backslash or control character.</summary>
+    public static bool IsSafeLuaText(string? text) =>
+        text is not null && !text.Any(c => c == '"' || c == '\\' || char.IsControl(c));
+
+    /// <summary>The text as a quoted Lua string; throws rather than write one the game could not load.</summary>
+    private static string LuaString(string text) =>
+        IsSafeLuaText(text) ? $"\"{text}\"" : throw new UnsafeDataFileException("A value for Data.lua holds a quote, backslash or control character; the old file is kept.");
+
+    /// <summary>
+    /// The whole file, checked once more before it is written: no backslash or control character anywhere
+    /// (line breaks only between lines), and an even number of quotes on every line, so every string closes on its own line.
+    /// </summary>
+    internal static void EnsureLoadable(string content)
+    {
+        foreach (string line in content.Split('\n'))
+        {
+            if (line.Any(c => c == '\\' || char.IsControl(c)) || line.Count(c => c == '"') % 2 != 0)
+                throw new UnsafeDataFileException("Data.lua would not load in the game; the old file is kept.");
+        }
     }
 
     /// <summary>
