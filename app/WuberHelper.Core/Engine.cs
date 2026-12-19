@@ -12,7 +12,13 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     // Two syncs can overlap; only one may send feedback at a time, so no message goes twice.
     private readonly SemaphoreSlim _feedbackGate = new(1, 1);
 
+    // The public server table (server id -> realm type): the last good one is kept; asked for at most once every six hours.
+    private SortedDictionary<int, string> _servers = new();
+    private DateTimeOffset? _serversAskedAt;
+    public static readonly TimeSpan ServersEvery = TimeSpan.FromHours(6);
+
     public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => _heldLists;
+    public IReadOnlyDictionary<int, string> Servers => _servers;
     public DateTimeOffset? LastFetchedAt { get; private set; }
 
     public void SeedHeldList(RealmList list)
@@ -23,6 +29,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
 
     public bool LoadCachedLists(string gameClientFolder)
     {
+        if (_servers.Count == 0) _servers = DataFileWriter.ReadServers(gameClientFolder);
         (Dictionary<(string Realm, string Faction), RealmList> lists, DateTimeOffset? fetchedAt) = DataFileWriter.Read(gameClientFolder);
         if (lists.Count == 0) return false;
         foreach (var kv in lists)
@@ -212,7 +219,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             if (_heldLists.Count == 0) LoadCachedLists(gameClientFolder);
             List<(string Realm, string Faction)> targets = ListTargets();
             if (targets.Count == 0) targets = _heldLists.Keys.ToList();
-            DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: (LastFetchedAt ?? _clock()).ToUnixTimeSeconds(), helperVersion: client.HelperVersion, feedbackSent: settings.SentFeedback);
+            DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: (LastFetchedAt ?? _clock()).ToUnixTimeSeconds(), helperVersion: client.HelperVersion, feedbackSent: settings.SentFeedback, servers: _servers);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -239,6 +246,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         var targets = ListTargets();
         bool anyUpdated = false;
         bool anyNotModified = false;
+        bool serversChanged = await RefreshServersAsync(gameClientFolder, ct);
         foreach ((string realm, string faction) in targets)
         {
             ListFetchResult res = await client.FetchListResultAsync(realm, faction, ct, _etags.GetValueOrDefault((realm, faction)));
@@ -254,6 +262,19 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                 anyNotModified = true;
             }
         }
+        if (serversChanged && !anyUpdated && !anyNotModified)
+        {
+            // Only the server table moved: it is written on its own, with the lists as they are.
+            try
+            {
+                DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets.Count > 0 ? targets : _heldLists.Keys.ToList(), checkedUnixSeconds: (LastFetchedAt ?? _clock()).ToUnixTimeSeconds(), helperVersion: client.HelperVersion, feedbackSent: settings.SentFeedback, servers: _servers);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _serversAskedAt = null;
+                return false;
+            }
+        }
         if (anyUpdated || anyNotModified)
         {
             DateTimeOffset now = _clock();
@@ -262,7 +283,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             {
                 try
                 {
-                    DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds(), helperVersion: client.HelperVersion, feedbackSent: settings.SentFeedback);
+                    DataFileWriter.Write(gameClientFolder, interfaceVersion, _heldLists, targets, checkedUnixSeconds: now.ToUnixTimeSeconds(), helperVersion: client.HelperVersion, feedbackSent: settings.SentFeedback, servers: _servers);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -276,6 +297,21 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             LastFetchedAt = now;
         }
         return anyUpdated || anyNotModified;
+    }
+
+    /// <summary>Asks for the server table when six hours have passed since the last ask; a failed ask keeps the old table. True when the table changed.</summary>
+    private async Task<bool> RefreshServersAsync(string gameClientFolder, CancellationToken ct)
+    {
+        DateTimeOffset now = _clock();
+        if (_serversAskedAt is { } asked && now - asked < ServersEvery) return false;
+        _serversAskedAt = now;
+        if (_servers.Count == 0) _servers = DataFileWriter.ReadServers(gameClientFolder);
+        SortedDictionary<int, string>? fresh = await client.FetchServersAsync(ct);
+        // An empty table over a held one is not taken: the service only ever has fewer claims by mistake.
+        if (fresh is null || (fresh.Count == 0 && _servers.Count > 0)) return false;
+        bool changed = !fresh.SequenceEqual(_servers);
+        _servers = fresh;
+        return changed;
     }
 
     public async Task<bool> OnSavedFileChangedAsync(string savedFilePath, string gameClientFolder, int? interfaceVersion, CancellationToken ct = default)

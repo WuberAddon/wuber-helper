@@ -100,6 +100,8 @@ public class FetchTimingTests
         var calls = new List<string>();
         var handler = new Handler(req =>
         {
+            // The server table is asked for on its own schedule (ServerTableTests).
+            if (req.RequestUri!.AbsolutePath == "/v1/servers") return new HttpResponseMessage(HttpStatusCode.NotFound);
             calls.Add($"{req.Method} {req.RequestUri!.AbsolutePath}");
             return req.Method == HttpMethod.Post ? Json("""{"ok":true}""") : Json(ListJson);
         });
@@ -117,6 +119,7 @@ public class FetchTimingTests
         var asked = new List<string>();
         var handler = new Handler(req =>
         {
+            if (req.RequestUri!.AbsolutePath == "/v1/servers") return new HttpResponseMessage(HttpStatusCode.NotFound);
             string sent = string.Join(",", req.Headers.IfNoneMatch.Select(t => t.ToString()));
             asked.Add(sent);
             return sent == "\"abc\"" ? new HttpResponseMessage(HttpStatusCode.NotModified) : Json(ListJson, "\"abc\"");

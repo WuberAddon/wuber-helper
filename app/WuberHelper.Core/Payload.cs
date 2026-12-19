@@ -27,14 +27,16 @@ public sealed record PayloadChar(
 public sealed record PayloadOff([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction);
 public sealed record PayloadSeen([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("place")] int Place);
 public sealed record SendPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("chars")] IReadOnlyList<PayloadChar> Chars, [property: JsonPropertyName("off")] IReadOnlyList<PayloadOff> Off, [property: JsonPropertyName("seen")] IReadOnlyList<PayloadSeen> Seen,
-    [property: JsonPropertyName("channels"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PayloadChannel>? Channels = null);
+    [property: JsonPropertyName("channels"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PayloadChannel>? Channels = null,
+    [property: JsonPropertyName("servers"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PayloadServer>? Servers = null);
+public sealed record PayloadServer([property: JsonPropertyName("id")] int Id, [property: JsonPropertyName("realm")] string Realm);
 public sealed record ForgetPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install);
 
 public sealed record FeedbackPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("id")] string Id, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("ver")] string Ver, [property: JsonPropertyName("text")] string Text);
 
 public static class PayloadBuilder
 {
-    public const int MaxChars = 50, MaxSeen = 200, MaxPayloadBytes = 16 * 1024;
+    public const int MaxChars = 50, MaxSeen = 200, MaxPayloadBytes = 16 * 1024, MaxServers = 16, MaxServerId = 9_999_999;
 
     /// <summary>A saved file older than this says nothing about which channels work now.</summary>
     private static readonly TimeSpan ChannelFileAge = TimeSpan.FromHours(6);
@@ -126,7 +128,43 @@ public static class PayloadBuilder
             if (!seenMap.TryGetValue(k, out PayloadSeen? prev) || s.At > prev.At) seenMap[k] = new(match.Name, s.RealmType, match.Faction, s.At, 0);
         }
         return new(1, settings.Install, chars, off, seenMap.Values.OrderByDescending(x => x.At).ThenBy(x => x.Name, StringComparer.Ordinal).Take(MaxSeen).ToList(),
-            Channels(snapList, chars, now ?? DateTimeOffset.UtcNow));
+            Channels(snapList, chars, now ?? DateTimeOffset.UtcNow), Servers(snapList, settings));
+    }
+
+    /// <summary>
+    /// Which realm type the player says each numeric server id is: the realm type of a saved character (picked in the Helper,
+    /// or named by the saved file) joined by name to the server id the saved files carry for it. A name with two server ids,
+    /// and a server id that this install would give two realm types, say nothing. Null when there is nothing to say.
+    /// </summary>
+    private static List<PayloadServer>? Servers(List<AccountSnapshot> snapshots, HelperSettings settings)
+    {
+        IReadOnlyList<CharacterRecord> merged = CharacterMerge.Merge(snapshots);
+        Dictionary<string, HashSet<long>> idsByName = new();
+        HashSet<(string Name, string Realm)> fileRealms = new();
+        foreach (CharacterRecord r in merged)
+        {
+            string lower = r.Name.ToLowerInvariant();
+            if (r.RealmType != AccountSnapshot.UnknownRealmType) fileRealms.Add((lower, r.RealmType));
+            if (r.ServerId is not long id) continue;
+            if (!idsByName.TryGetValue(lower, out HashSet<long>? ids)) idsByName[lower] = ids = new();
+            ids.Add(id);
+        }
+        Dictionary<int, HashSet<string>> realmsById = new();
+        foreach (CharacterChoice c in settings.Characters)
+        {
+            if (!ListRules.IsValidRealmType(c.Realm)) continue;
+            string lower = c.Name.ToLowerInvariant();
+            // A realm type an older version copied from another character is not the player's.
+            if (!c.RealmPicked && !fileRealms.Contains((lower, c.Realm))) continue;
+            if (!idsByName.TryGetValue(lower, out HashSet<long>? ids) || ids.Count != 1) continue;
+            long id = ids.First();
+            if (id < 1 || id > MaxServerId) continue;
+            if (!realmsById.TryGetValue((int)id, out HashSet<string>? realms)) realmsById[(int)id] = realms = new();
+            realms.Add(c.Realm);
+        }
+        List<PayloadServer> result = realmsById.Where(kv => kv.Value.Count == 1).OrderBy(kv => kv.Key)
+            .Select(kv => new PayloadServer(kv.Key, kv.Value.First())).Take(MaxServers).ToList();
+        return result.Count > 0 ? result : null;
     }
 
     // Only for the realm type and side of characters that are listed with this send; two accounts are joined.
@@ -160,7 +198,7 @@ public static class PayloadBuilder
         List<PayloadOff> off = new();
         List<PayloadChar> chars = new();
         List<PayloadSeen> seen = new();
-        SendPayload current = payload with { Off = off, Chars = chars, Seen = seen, Channels = null };
+        SendPayload current = payload with { Off = off, Chars = chars, Seen = seen, Channels = null, Servers = null };
         string json = JsonSerializer.Serialize(current);
 
         foreach (PayloadOff o in payload.Off)
@@ -180,6 +218,12 @@ public static class PayloadBuilder
         if (payload.Channels is not null)
         {
             SendPayload with = current with { Channels = payload.Channels };
+            string candidate = JsonSerializer.Serialize(with);
+            if (Encoding.UTF8.GetByteCount(candidate) <= MaxPayloadBytes) (current, json) = (with, candidate);
+        }
+        if (payload.Servers is not null)
+        {
+            SendPayload with = current with { Servers = payload.Servers };
             string candidate = JsonSerializer.Serialize(with);
             if (Encoding.UTF8.GetByteCount(candidate) <= MaxPayloadBytes) (current, json) = (with, candidate);
         }

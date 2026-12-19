@@ -116,6 +116,43 @@ public sealed class ListClient : IDisposable
         return hours.Count > 0 ? hours : null;
     }
 
+    /// <summary>
+    /// The public server table (GET /v1/servers): server id to realm type. Only ids 1..9999999 with a valid realm type are kept,
+    /// at most <see cref="DataFileWriter.MaxServerEntries"/>. Null on any error or a body that is not the table.
+    /// </summary>
+    public async Task<SortedDictionary<int, string>?> FetchServersAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using HttpResponseMessage res = await _http.GetAsync($"{_endpoints.Service.TrimEnd('/')}/v1/servers", ct);
+            if (!res.IsSuccessStatusCode) return null;
+            return ParseServers(await res.Content.ReadAsStringAsync(ct));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
+    }
+
+    public static SortedDictionary<int, string>? ParseServers(string json)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json);
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (!root.TryGetProperty("v", out JsonElement vEl) || !vEl.TryGetInt32(out int v) || v != 1) return null;
+            if (!root.TryGetProperty("servers", out JsonElement sEl) || sEl.ValueKind != JsonValueKind.Object) return null;
+            SortedDictionary<int, string> table = new();
+            foreach (JsonProperty p in sEl.EnumerateObject())
+            {
+                if (table.Count >= DataFileWriter.MaxServerEntries) break;
+                if (!int.TryParse(p.Name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int id) || id < 1 || id > PayloadBuilder.MaxServerId) continue;
+                string? realm = p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : null;
+                if (ListRules.IsValidRealmType(realm)) table[id] = realm!;
+            }
+            return table;
+        }
+        catch (JsonException) { return null; }
+    }
+
     public async Task<ListFetchResult> FetchListResultAsync(string realm, string faction, CancellationToken ct = default, string? etag = null)
     {
         if (!ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) return new ListFetchResult(0, null);

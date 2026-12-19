@@ -383,8 +383,10 @@ public sealed class EngineTests
             handler.Requests.Clear();
             bool syncOk = await engine.SyncAsync(snaps, game, 16001);
             Assert.True(syncOk);
-            Assert.Single(handler.Requests);
-            Assert.Equal("/v1/forget", handler.Requests[0].Path);
+            // The server table is asked for on its own schedule (ServerTableTests).
+            var asked = handler.Requests.Where(r => r.Path != "/v1/servers").ToList();
+            Assert.Single(asked);
+            Assert.Equal("/v1/forget", asked[0].Path);
             Assert.False(settings.PendingForget);
             Assert.False(settings.Characters[0].WasListed);
             Assert.False(settings.Characters[0].PendingOff);

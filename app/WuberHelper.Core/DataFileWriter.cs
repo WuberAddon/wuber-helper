@@ -5,7 +5,13 @@ namespace WuberHelper.Core;
 
 public static partial class DataFileWriter
 {
-    public const int MaxEntriesPerList = 2000;
+    public const int MaxEntriesPerList = 2000, MaxServerEntries = 500;
+
+    [GeneratedRegex(@"^\s*servers\s*=\s*\{(.*)\}\s*,\s*$")]
+    private static partial Regex ServersLineRegex();
+
+    [GeneratedRegex(@"\[(\d{1,7})\]\s*=\s*""([^""]*)""")]
+    private static partial Regex ServerPairRegex();
 
     [GeneratedRegex(@"made\s*=\s*(\d+)")]
     private static partial Regex MadeRegex();
@@ -170,6 +176,47 @@ public static partial class DataFileWriter
         return (result, fetchedAt);
     }
 
+    /// <summary>
+    /// The server table of the written file, the one line servers = { [6939] = "EU-PvE" }, so the last good table survives a restart.
+    /// Empty when the file or the line is not there.
+    /// </summary>
+    public static SortedDictionary<int, string> ReadServers(string gameClientFolder)
+    {
+        SortedDictionary<int, string> table = new();
+        if (string.IsNullOrWhiteSpace(gameClientFolder)) return table;
+        string dataPath = Path.Combine(gameClientFolder, "Interface", "AddOns", "WuberHelper", "Data.lua");
+        try
+        {
+            if (!File.Exists(dataPath)) return table;
+            foreach (string line in File.ReadLines(dataPath))
+            {
+                Match m = ServersLineRegex().Match(line);
+                if (!m.Success) continue;
+                foreach (Match pair in ServerPairRegex().Matches(m.Groups[1].Value))
+                {
+                    if (table.Count >= MaxServerEntries) break;
+                    if (int.TryParse(pair.Groups[1].Value, out int id) && id >= 1 && id <= PayloadBuilder.MaxServerId && ListRules.IsValidRealmType(pair.Groups[2].Value))
+                        table[id] = pair.Groups[2].Value;
+                }
+                break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new SortedDictionary<int, string>(); }
+        return table;
+    }
+
+    /// <summary>
+    /// The server table in a key of its own after the lists, one line: servers = { [6939] = "EU-PvE", [7001] = "EU-PvP" },
+    /// ids ascending, valid realm types only, at most 500. Empty when there is none.
+    /// </summary>
+    private static string ServersLine(IReadOnlyDictionary<int, string>? servers)
+    {
+        if (servers is null) return string.Empty;
+        var pairs = servers.Where(kv => kv.Key >= 1 && kv.Key <= PayloadBuilder.MaxServerId && ListRules.IsValidRealmType(kv.Value))
+            .OrderBy(kv => kv.Key).Take(MaxServerEntries).Select(kv => $"[{kv.Key}] = \"{kv.Value}\"").ToList();
+        return pairs.Count == 0 ? string.Empty : $"  servers = {{ {string.Join(", ", pairs)} }},\n";
+    }
+
     private static void ReadChannelsLine(string realm, string body, Dictionary<(string Realm, string Faction), ChannelNews> channels)
     {
         if (!ListRules.IsValidRealmType(realm)) return;
@@ -244,7 +291,7 @@ public static partial class DataFileWriter
         return lines.Count == 0 ? string.Empty : $"  hours = {{\n{string.Concat(lines)}  }},\n";
     }
 
-    public static void Write(string gameClientFolder, int? interfaceVersion, IReadOnlyDictionary<(string Realm, string Faction), RealmList> lists, IEnumerable<(string Realm, string Faction)> allowedTargets, Action<string>? beforeSwap = null, long? checkedUnixSeconds = null, string? helperVersion = null, IEnumerable<string>? feedbackSent = null)
+    public static void Write(string gameClientFolder, int? interfaceVersion, IReadOnlyDictionary<(string Realm, string Faction), RealmList> lists, IEnumerable<(string Realm, string Faction)> allowedTargets, Action<string>? beforeSwap = null, long? checkedUnixSeconds = null, string? helperVersion = null, IEnumerable<string>? feedbackSent = null, IReadOnlyDictionary<int, string>? servers = null)
     {
         if (string.IsNullOrWhiteSpace(gameClientFolder)) return;
         string addonDir = Path.Combine(gameClientFolder, "Interface", "AddOns", "WuberHelper");
@@ -292,7 +339,7 @@ public static partial class DataFileWriter
         MakeWritable(newPath);
         MakeWritable(dataPath);
         MakeWritable(dataPath + ".bak");
-        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}{HoursBlock(written)}{ChannelsBlock(written)}}}\n", utf8);
+        File.WriteAllText(newPath, $"-- Written by the Wuber Helper. Data only. Safe to delete.\nWuberHelperData = {{ v = 1, made = {maxMade}, checked = {checkedTs},{helper}{sent}\n{sb}{HoursBlock(written)}{ChannelsBlock(written)}{ServersLine(servers)}}}\n", utf8);
         beforeSwap?.Invoke(newPath);
         if (File.Exists(dataPath))
         {
