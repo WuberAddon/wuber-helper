@@ -13,7 +13,8 @@ public sealed record RealmList(int V, long Made, string Realm, string Faction, I
 
 public static partial class HoursCode
 {
-    [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-f]{6}L?$")]
+    // \A and \z, not ^ and $: in .NET $ also matches before a final line break, and a code ending in one would break Data.lua.
+    [System.Text.RegularExpressions.GeneratedRegex(@"\A[0-9a-f]{6}L?\z")]
     private static partial System.Text.RegularExpressions.Regex CodeRegex();
 
     public static bool IsValid(string? code) => code is not null && CodeRegex().IsMatch(code);
