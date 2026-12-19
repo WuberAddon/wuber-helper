@@ -13,6 +13,7 @@ export function createFakeStore() {
   const lists = new Map();
   const writes = [];
   const versions = new Map();
+  const serverClaims = new Map();
 
   function markDirty(realm, faction) {
     const key = pk(realm, faction);
@@ -282,7 +283,20 @@ export function createFakeStore() {
     async saveChannels({ installHash, entries, at }) {
       writes.push({ op: "saveChannels", hash: installHash, entries, at });
     },
+    async saveServers({ installHash, entries, at }) {
+      for (const { id, realm } of entries) serverClaims.set(`${id}\0${installHash}`, { server_id: id, install_hash: installHash, realm, at });
+      writes.push({ op: "saveServers", hash: installHash, entries, at });
+    },
+    getServerTally() {
+      const tally = new Map();
+      for (const c of serverClaims.values()) {
+        const k = `${c.server_id}\0${c.realm}`;
+        tally.set(k, { server_id: c.server_id, realm: c.realm, n: (tally.get(k)?.n || 0) + 1 });
+      }
+      return [...tally.values()];
+    },
     async forgetInstall(hash) {
+      for (const [k, c] of serverClaims.entries()) if (c.install_hash === hash) serverClaims.delete(k);
       let deleted = 0;
       for (const [k, row] of names.entries()) {
         if (row.added_by === hash) {

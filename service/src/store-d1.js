@@ -446,7 +446,22 @@ export function createD1Store(db) {
         await markDirty(realm, faction);
       }
     },
+    /** One claim per server id and install; a newer send from the same install replaces it. */
+    async saveServers({ installHash, entries, at }) {
+      for (const { id, realm } of entries) {
+        await q(
+          "INSERT INTO server_claims (server_id, install_hash, realm, at) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT(server_id, install_hash) DO UPDATE SET realm = excluded.realm, at = excluded.at",
+          id, installHash, realm, at,
+        ).run();
+      }
+    },
     async forgetInstall(hash) {
+      try {
+        await q("DELETE FROM server_claims WHERE install_hash = ?", hash).run();
+      } catch {
+        console.error("server claims not cleared");
+      }
       try {
         const worlds = await q("SELECT realm, faction FROM channel_reports WHERE hash = ?", hash).all();
         await q("DELETE FROM channel_reports WHERE hash = ?", hash).run();
