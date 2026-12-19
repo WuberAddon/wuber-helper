@@ -62,11 +62,12 @@ export function createServersHandler({ listStore, now = () => Math.floor(Date.no
     if (request.method.toUpperCase() !== "GET") {
       return new Response(JSON.stringify({ ok: false, why: "not_found" }), { status: 404, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
-    let rows = [];
+    let rows;
     try {
       rows = await listStore.getServerTally();
     } catch {
       console.error("server claims not read");
+      return new Response(JSON.stringify({ ok: false, why: "unavailable" }), { status: 503, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     return new Response(buildServersPayload(rows, now()), {
       status: 200,
