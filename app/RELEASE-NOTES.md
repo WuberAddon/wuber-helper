@@ -1,12 +1,8 @@
 A small Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers as soon as you log in. It never touches the running game, and needs no account.
 
 ## What's new
-- The Helper's window refreshes much faster, and opens a little faster.
-- Its window resources stay steady instead of rising and falling each time it refreshes.
-- While its window is closed to the tray or minimised, the moving portal stops, so the Helper uses next to no processor time.
-- Your saved game files are only read again when the game has changed them, and checking whether the game is running uses less memory.
-- It shares which Wuber chat channels were working, so other players join the right one. Channel names only, never your characters or chats.
-- It asks for the list when the game starts and every 15 minutes while you play.
+- Helps Wuber 2.9.0 and later tell your realm type by itself. The Helper shares which realm type each game server is (the server number and realm type only, never your characters) and passes the table players build together on to Wuber. Older Wuber versions simply ignore it.
+- A broken entry in the shared list can no longer stop the game loading the Helper's data. The Helper keeps the last good file instead, so Wuber never says the Helper is missing because of it.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.
@@ -14,6 +10,6 @@ A small Windows app for the Wuber addon. It keeps the shared driver list fresh, 
 3. It finds your game. Tick your characters, pick your realm type and side if asked, and press **Join the Wuber list**.
 
 ## Your privacy
-It only shares the characters you tick, the drivers your Wuber heard, which Wuber chat channels worked, and any feedback you choose to send from the game. Never your gold, chat, rides or anything else. Take your names off any time: untick them, or use **Take me off** at [wuber.io/privacy/helper](https://wuber.io/privacy/helper/).
+It only shares the characters you tick, the drivers your Wuber heard, which Wuber chat channels worked, which realm type each game server is, and any feedback you choose to send from the game. Never your gold, chat, rides or anything else. Take your names off any time: untick them, or use **Take me off** at [wuber.io/privacy/helper](https://wuber.io/privacy/helper/).
 
 More: [wuber.io/helper](https://wuber.io/helper/) · Questions: [Discord](https://discord.gg/FH6d3977nS)
