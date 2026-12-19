@@ -53,6 +53,7 @@ public static class GameProcess
     /// </summary>
     public static IReadOnlyList<string> RunningProcessNames()
     {
+        if (!OperatingSystem.IsWindows()) return NamesTheSlowWay();
         IntPtr snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);
         if (snapshot == InvalidHandle || snapshot == IntPtr.Zero) return NamesTheSlowWay();
         try
@@ -62,8 +63,7 @@ public static class GameProcess
             if (!Process32FirstW(snapshot, ref entry)) return NamesTheSlowWay();
             do
             {
-                string exe = entry.ExeFile ?? string.Empty;
-                names.Add(exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? exe[..^4] : exe);
+                names.Add(WithoutExe(entry.ExeFile ?? string.Empty));
             }
             while (Process32NextW(snapshot, ref entry));
             return names;
@@ -78,12 +78,14 @@ public static class GameProcess
         {
             using (p)
             {
-                try { names.Add(p.ProcessName); }
+                try { names.Add(WithoutExe(p.ProcessName)); }
                 catch (InvalidOperationException) { }
             }
         }
         return names;
     }
+
+    private static string WithoutExe(string name) => name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
 
     private const uint SnapProcess = 0x00000002;
     private static readonly IntPtr InvalidHandle = new(-1);
