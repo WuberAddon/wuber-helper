@@ -35,6 +35,13 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $ver -ne $expected) {
             throw "Expected '$expected' (exit 0), got '$ver' (exit $LASTEXITCODE)"
           }
+      - name: Verify --screenshot draws the window
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "wh-pub-test/WuberHelper.exe"
+          $png = Join-Path $env:RUNNER_TEMP "helper-window.png"
+          $p = Start-Process -FilePath $exe -ArgumentList '--screenshot', $png -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $png)) { throw "--screenshot failed (exit $($p.ExitCode))" }
       - name: Build unsigned MSIX package
         shell: pwsh
         run: |
