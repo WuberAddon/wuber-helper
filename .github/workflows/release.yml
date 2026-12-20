@@ -46,6 +46,19 @@ jobs:
             throw "Expected version '$($env:VERSION)', got '$actual' (exit $LASTEXITCODE)"
           }
 
+      - name: Website picture of the main window (sample data only)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath release-out/publish/WuberHelper.exe -ArgumentList '--screenshot', 'release-out/helper-window.png' -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0 -or -not (Test-Path release-out/helper-window.png)) {
+            throw "--screenshot failed (exit $($p.ExitCode))"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helper-window
+          path: release-out/helper-window.png
+
       - name: Package zip and SHA-256 checksum
         shell: pwsh
         run: |

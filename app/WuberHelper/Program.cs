@@ -14,6 +14,12 @@ internal static class Program
             return 0;
         }
 
+        // Before the single-instance check: the picture can be made while the Helper runs.
+        if (args.Length > 0 && string.Equals(args[0], ScreenshotMode.Flag, StringComparison.Ordinal))
+        {
+            return ScreenshotMode.Run(args);
+        }
+
         if (args.Length >= 2 && string.Equals(args[0], "--self-check-folder", StringComparison.Ordinal))
         {
             return RunSelfCheckFolder(args[1]);
