@@ -1,4 +1,5 @@
 import { createD1ListStore, createListHandler, createListRebuilder, runScheduled } from "./lists.js";
+import { createServersHandler } from "./servers.js";
 import { createHandler } from "./routes.js";
 import { createD1Store } from "./store-d1.js";
 
@@ -13,6 +14,9 @@ export default {
     if (request.method.toUpperCase() === "GET" && url.pathname.startsWith("/v1/list/")) {
       const listHandler = createListHandler({ listStore: createD1ListStore(env.DB) });
       return listHandler(request);
+    }
+    if (request.method.toUpperCase() === "GET" && url.pathname === "/v1/servers") {
+      return createServersHandler({ listStore: createD1ListStore(env.DB) })(request);
     }
     const store = createD1Store(env.DB);
     const onListsChanged = createListRebuilder({ listStore: createD1ListStore(env.DB), pending: pendingRebuilds });
