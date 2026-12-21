@@ -712,6 +712,9 @@ public sealed class MainWindow : ThemedForm
         catch (JsonException) { return $"Last sent at {dt.LocalDateTime:HH:mm}"; }
     }
 
+    internal static string FormatSendLogLines(IReadOnlyList<string> lines) =>
+        lines.Count == 0 ? "Nothing sent yet." : string.Join(Environment.NewLine, lines.Select(SendLog.MaskInstallId));
+
     private void ShowSendLog()
     {
         IReadOnlyList<string> lines = _engine.ReadSendLog();
@@ -722,7 +725,7 @@ public sealed class MainWindow : ThemedForm
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
             BackColor = WuberTheme.InputBg, ForeColor = WuberTheme.Text, BorderStyle = BorderStyle.FixedSingle,
             Font = WuberTheme.MonoFont,
-            Text = lines.Count == 0 ? "Nothing sent yet." : string.Join(Environment.NewLine, lines)
+            Text = FormatSendLogLines(lines)
         };
         dlg.Controls.Add(box);
         dlg.ShowDialog(this);

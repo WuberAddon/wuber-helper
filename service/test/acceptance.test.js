@@ -9,7 +9,7 @@ import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(p, body, headers = {}) {
   return new Request(`https://helper.wuber.io${p}`, {
@@ -19,7 +19,7 @@ function post(p, body, headers = {}) {
   });
 }
 
-test("stage A: listed, taken off on the website, ordinary send, rebuild: stays off; explicit re-tick lists it again", async () => {
+test("stage A: listed, taken off on the website, next owner send re-lists with takeoff_asked; owner_off keeps it off", async () => {
   const store = createFakeStore();
   let nowSec = 1765091400;
   const handler = createHandler({ store, env: ENV, now: () => nowSec });
@@ -41,14 +41,28 @@ test("stage A: listed, taken off on the website, ordinary send, rebuild: stays o
   // 2. Takeoff from wuber.io -> rebuild -> not on the list
   nowSec += 60;
   const rTakeoff = await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
   );
   assert.equal(rTakeoff.status, 200);
   await rebuildDirtyLists({ listStore: store, nowSec });
-  const list2 = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).json();
-  assert.deepEqual(list2.names, []);
+  const list2Text = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).text();
+  assert.deepEqual(JSON.parse(list2Text).names, []);
 
-  // 3. Install A ordinary send with Mia in chars -> taken_off names Mia, rebuild, still not on the list
+  // 3. Install B sends while site_ask is active -> stays off
+  nowSec += 60;
+  const rB = await handler(
+    post("/v1/send", {
+      v: 1,
+      install: INSTALL_B,
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+    }),
+  );
+  assert.equal(rB.status, 200);
+  await rebuildDirtyLists({ listStore: store, nowSec });
+  const list3 = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).json();
+  assert.deepEqual(list3.names, []);
+
+  // 4. Install A ordinary send with Mia in chars -> re-lists immediately and returns takeoff_asked
   nowSec += 60;
   const rOrd = await handler(
     post("/v1/send", {
@@ -60,48 +74,19 @@ test("stage A: listed, taken off on the website, ordinary send, rebuild: stays o
   assert.equal(rOrd.status, 200);
   assert.deepEqual(await rOrd.json(), {
     ok: true,
-    taken_off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+    takeoff_asked: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
   });
   await rebuildDirtyLists({ listStore: store, nowSec });
-  const list3Text = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).text();
-  assert.deepEqual(JSON.parse(list3Text).names, []);
+  const list4Text = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).text();
+  assert.deepEqual(JSON.parse(list4Text).names, [["Mia Farwalker", "d", 0, 0]]);
 
-  // 4. Install B sends with relist: true -> still off
-  nowSec += 60;
-  const rB = await handler(
-    post("/v1/send", {
-      v: 1,
-      install: INSTALL_B,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
-    }),
-  );
-  assert.equal(rB.status, 200);
-  await rebuildDirtyLists({ listStore: store, nowSec });
-  const list4 = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).json();
-  assert.deepEqual(list4.names, []);
-
-  // 5. Install A sends with relist: true -> rebuild -> on the list again
-  nowSec += 60;
-  const rRelist = await handler(
-    post("/v1/send", {
-      v: 1,
-      install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
-    }),
-  );
-  assert.equal(rRelist.status, 200);
-  assert.deepEqual(await rRelist.json(), { ok: true });
-  await rebuildDirtyLists({ listStore: store, nowSec });
-  const list5Text = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).text();
-  assert.deepEqual(JSON.parse(list5Text).names, [["Mia Farwalker", "d", 0, 0]]);
-
-  // 6. Strike -> Install A relist: true -> stays off (and not in taken_off)
+  // 5. Strike -> Install A relist: true -> stays off (and not in taken_off or takeoff_asked)
   nowSec += 60;
   const rStrike = await handler(
     post(
       "/v1/strike",
       { name: "Mia Farwalker", realm: "EU-PvE", undo: false },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(rStrike.status, 200);
@@ -114,13 +99,13 @@ test("stage A: listed, taken off on the website, ordinary send, rebuild: stays o
   );
   assert.deepEqual(await rAfterStrike.json(), { ok: true });
   await rebuildDirtyLists({ listStore: store, nowSec });
-  const list6 = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).json();
-  assert.deepEqual(list6.names, []);
+  const list5 = await (await listHandler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json"))).json();
+  assert.deepEqual(list5.names, []);
 
   if (process.env.WRITE_FIXTURE === "1") {
     const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "accept-EU-PvE-H.json"), list3Text + "\n", "utf8");
-    fs.writeFileSync(path.join(dir, "accept-EU-PvE-H-relisted.json"), list5Text + "\n", "utf8");
+    fs.writeFileSync(path.join(dir, "accept-EU-PvE-H.json"), list2Text + "\n", "utf8");
+    fs.writeFileSync(path.join(dir, "accept-EU-PvE-H-relisted.json"), list4Text + "\n", "utf8");
   }
 });

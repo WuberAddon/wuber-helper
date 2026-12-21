@@ -5,7 +5,7 @@ import { createFakeStore } from "../src/store-fake.js";
 import { createListHandler, createListRebuilder, rebuildDirtyLists } from "../src/lists.js";
 
 const INSTALL = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 const URL_EU_H = "https://helper.wuber.io/v1/list/EU-PvE/H.json";
 
 function setup() {
@@ -35,7 +35,7 @@ function setup() {
     handler(
       new Request(`https://helper.wuber.io${path}`, {
         method: "POST",
-        headers: { "content-type": "application/json", origin: "https://wuber.io" },
+        headers: { "content-type": "application/json", origin: "https://wuber.io", "sec-fetch-site": "same-site" },
         body: JSON.stringify(body),
       }),
       ctx,

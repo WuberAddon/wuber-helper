@@ -10,11 +10,11 @@ public sealed class SavedFileReaderTests
     [Fact]
     public void FixtureAccount1_ReadsRulesetAndSeenDrivers_DropsDirectory()
     {
-        SavedFileReadResult result = SavedFileReader.ReadFile(FixturePath("ACCOUNT1"), "ACCOUNT1");
+        SavedFileReadResult result = SavedFileReader.ReadFile(FixturePath("ACCOUNT1"));
 
         Assert.True(result.Success, result.Error);
         Assert.NotNull(result.Snapshot);
-        Assert.Equal("ACCOUNT1", result.Snapshot.AccountName);
+        Assert.Equal(string.Empty, result.Snapshot.AccountName);
         Assert.Equal("EU-PvE", result.Snapshot.AccountRuleset);
         Assert.Empty(result.Snapshot.Characters);
 
@@ -37,7 +37,7 @@ public sealed class SavedFileReaderTests
     [Fact]
     public void FixtureAccount2_DropsInvalidName_FallsBackToUnknown()
     {
-        SavedFileReadResult result = SavedFileReader.ReadFile(FixturePath("ACCOUNT2"), "ACCOUNT2");
+        SavedFileReadResult result = SavedFileReader.ReadFile(FixturePath("ACCOUNT2"));
 
         Assert.True(result.Success, result.Error);
         Assert.NotNull(result.Snapshot);
@@ -73,7 +73,7 @@ public sealed class SavedFileReaderTests
                 }
                 """);
 
-            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile);
             Assert.True(result.Success, result.Error);
             Assert.NotNull(result.Snapshot);
             Assert.Equal(3, result.Snapshot.Characters.Count);
@@ -120,7 +120,7 @@ public sealed class SavedFileReaderTests
                 }
                 """);
 
-            AccountSnapshot snap = SavedFileReader.ReadFile(tempFile, "ACC").Snapshot!;
+            AccountSnapshot snap = SavedFileReader.ReadFile(tempFile).Snapshot!;
 
             Assert.Equal(AccountSnapshot.UnknownRealmType, snap.Characters.Single(c => c.Name == "Rita Roleplay").RealmType);
             Assert.Equal("EU-PvP", snap.Characters.Single(c => c.Name == "Pat Fighter").RealmType);
@@ -159,7 +159,7 @@ public sealed class SavedFileReaderTests
                 }
                 """);
 
-            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile);
             Assert.True(result.Success, result.Error);
             CharacterRecord mia = Assert.Single(result.Snapshot!.Characters);
             Assert.Equal(AccountSnapshot.UnknownRealmType, mia.RealmType);
@@ -190,7 +190,7 @@ public sealed class SavedFileReaderTests
                 }
                 """);
 
-            SavedFileReadResult safeResult = SavedFileReader.ReadFile(safeFile, "ACC");
+            SavedFileReadResult safeResult = SavedFileReader.ReadFile(safeFile);
             Assert.True(safeResult.Success, safeResult.Error);
             Assert.False(File.Exists(marker));
 
@@ -199,7 +199,7 @@ public sealed class SavedFileReaderTests
                 WuberDB = { ["ruleset"] = "EU-PvE" }
                 """);
 
-            SavedFileReadResult codeResult = SavedFileReader.ReadFile(codeFile, "ACC");
+            SavedFileReadResult codeResult = SavedFileReader.ReadFile(codeFile);
             Assert.False(codeResult.Success);
             Assert.Null(codeResult.Snapshot);
             Assert.False(File.Exists(marker));
@@ -228,7 +228,7 @@ public sealed class SavedFileReaderTests
                 }
                 """);
 
-            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile);
             Assert.False(result.Success);
             Assert.Null(result.Snapshot);
             Assert.NotNull(result.Error);
@@ -250,7 +250,7 @@ public sealed class SavedFileReaderTests
                 fs.SetLength(60L * 1024 * 1024);
             }
 
-            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile);
             Assert.False(result.Success);
             Assert.Null(result.Snapshot);
             Assert.Contains("50 MB", result.Error, StringComparison.OrdinalIgnoreCase);
@@ -288,7 +288,7 @@ public sealed class SavedFileReaderTests
                 }
                 """);
 
-            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile, "ACC");
+            SavedFileReadResult result = SavedFileReader.ReadFile(tempFile);
             Assert.True(result.Success, result.Error);
             IReadOnlyList<CharacterRecord> chars = result.Snapshot!.Characters;
 
@@ -324,7 +324,7 @@ public sealed class SavedFileReaderTests
             """);
         try
         {
-            AccountSnapshot snap = SavedFileReader.ReadFile(path, "ACC").Snapshot!;
+            AccountSnapshot snap = SavedFileReader.ReadFile(path).Snapshot!;
             Assert.Equal(["1765000000-123456", "1765000001-123456"], snap.Feedback.Select(f => f.Id).Order());
             Assert.Equal(new FeedbackMessage("1765000000-123456", 1765000000, "2.6.4", "More portals\nplease"), snap.Feedback.Single(f => f.At == 1765000000));
         }
@@ -333,5 +333,5 @@ public sealed class SavedFileReaderTests
 
     [Fact]
     public void Feedback_IsEmptyWhenTheFileHasNone() =>
-        Assert.Empty(SavedFileReader.ReadFile(FixturePath("ACCOUNT1"), "ACCOUNT1").Snapshot!.Feedback);
+        Assert.Empty(SavedFileReader.ReadFile(FixturePath("ACCOUNT1")).Snapshot!.Feedback);
 }

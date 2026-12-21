@@ -70,7 +70,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
         Settings = settings;
         _sendLog = new SendLog();
         _findGame = folder => GameFolders.Find(folder);
-        _client = new ListClient(new HttpClient(), endpoints, Program.GetDisplayVersion());
+        _client = new ListClient(HelperSettings.CreateHttpHandler(), endpoints, Program.GetDisplayVersion());
         _engine = new Engine(Settings, _client, _sendLog, HelperSettings.DefaultPath);
         GameInfo = GameFolders.Find(Settings.GameFolder);
         if (GameInfo.Found && GameInfo.ClientFolder is not null) _engine.LoadCachedLists(GameInfo.ClientFolder);
@@ -272,7 +272,22 @@ internal sealed class TrayApp : ApplicationContext
 
     private void ShowUpdateInWindow() => (_activeForm as MainWindow)?.ShowUpdate(_updates.Visible, _updates.Dismiss);
 
-    private static void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    internal static bool TryResolveAllowedUrl(string? url, out string canonicalUrl)
+    {
+        if (HelperSettings.IsAllowedWuberUrl(url) && Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+        {
+            canonicalUrl = uri.AbsoluteUri;
+            return true;
+        }
+        canonicalUrl = string.Empty;
+        return false;
+    }
+
+    private static void OpenUrl(string url)
+    {
+        if (!TryResolveAllowedUrl(url, out string canonicalUrl)) return;
+        Process.Start(new ProcessStartInfo(canonicalUrl) { UseShellExecute = true });
+    }
 
     private async Task RefreshAndUpdateAsync()
     {

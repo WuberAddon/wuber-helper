@@ -1,4 +1,5 @@
-import { assertStore } from "./store.js";
+import { TAKEOFF_RELIST_COOLDOWN_SEC } from "./check.js";
+import { LEGACY_SITE_WHY, OWNERSHIP_DAYS, SITE_ASK_TTL_SEC, SITE_UNOWNED_TTL_SEC, assertStore } from "./store.js";
 
 const nk = (r, f, k) => `${r}\0${f}\0${k}`;
 const pk = (r, f) => `${r}\0${f}`;
@@ -29,6 +30,7 @@ export function createFakeStore() {
       installHash,
       addrHash = "",
       today,
+      nowSec = today * 86400,
       off,
       chars,
       seen,
@@ -41,13 +43,34 @@ export function createFakeStore() {
     }) {
       const counts = installs.get(ik(installHash, today)) || { sends: 0, seen: 0 };
       if (counts.sends >= maxSendsPerDay) {
-        return { rateLimited: true, dailyBudget: false, takenOff: [] };
+        return { rateLimited: true, dailyBudget: false, takenOff: [], takeoffAsked: [] };
       }
       const budget = installs.get(ik("__daily_budget__", today)) || { sends: 0, seen: 0 };
 
       let rowsWritten = 0;
       const dirtySeen = new Set();
       for (const o of off) {
+        if (o.owner_off) {
+          const prev = names.get(nk(o.realm, o.faction, o.key));
+          const rem = removed.get(rk(o.realm, o.key));
+          const ownsName = Boolean(prev && prev.added_by === installHash);
+          const ownsRemoved = Boolean(rem && rem.by_install === installHash);
+          if (!ownsName && !ownsRemoved) continue;
+          if (ownsName) {
+            const removedOk = await this.removeName({ realm: o.realm, faction: o.faction, key: o.key, addedBy: installHash });
+            if (removedOk) {
+              rowsWritten += 1;
+              dirtySeen.add(pk(o.realm, o.faction));
+            }
+          }
+          if (rem?.why !== "strike") {
+            const rec = { realm: o.realm, key: o.key, why: "owner_off", at: nowSec, by_install: installHash };
+            removed.set(rk(o.realm, o.key), rec);
+            rowsWritten += 1;
+            writes.push({ op: "ownerOff", ...rec });
+          }
+          continue;
+        }
         const removedOk = await this.removeName({ realm: o.realm, faction: o.faction, key: o.key, addedBy: installHash });
         if (removedOk) {
           rowsWritten += 1;
@@ -61,40 +84,69 @@ export function createFakeStore() {
           dailyBudget: chars.length > 0 || seen.length > 0 || off.length === 0,
           offApplied: off.length > 0,
           takenOff: [],
+          takeoffAsked: [],
         };
       }
 
       const addrRec = addrHash ? (installs.get(ik(`__addr_new__:${addrHash}`, today)) || { sends: 0, seen: 0 }) : { sends: 0, seen: 0 };
       let ownedCount = await this.countInstallNames(installHash);
       const takenOff = [];
+      const takeoffAsked = [];
       let newNamesAdded = 0;
       let newNameBudgetExceeded = false;
       let addrNewLimitExceeded = false;
       for (const c of chars) {
-        const rem = removed.get(rk(c.realm, c.key));
+        const rKey = rk(c.realm, c.key);
+        const rem = removed.get(rKey);
         if (rem) {
-          if (rem.why === "strike") continue;
-          if (rem.why === "site_final") {
-            if (takenOff.length < maxChars) {
-              takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
-            }
-            continue;
-          }
-          if (rem.why === "site" || rem.why === "site_2") {
-            if (!c.relist || rem.by_install !== installHash) {
-              if (takenOff.length < maxChars) {
-                takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
+          if (rem.why === "strike" || rem.why === "owner_off") continue;
+          if (rem.why === "site_ask") {
+            if (rem.by_install === installHash) {
+              if (ownedCount >= maxChars) continue;
+              removed.delete(rKey);
+              rowsWritten += 1;
+              writes.push({ op: "clearSiteAsk", realm: c.realm, key: c.key });
+              if (takeoffAsked.length < maxChars) {
+                takeoffAsked.push({ name: c.name, realm: c.realm, faction: c.faction });
               }
+            } else if (nowSec - rem.at < SITE_ASK_TTL_SEC) {
+              continue;
+            } else {
+              if (ownedCount >= maxChars) continue;
+              removed.delete(rKey);
+              rowsWritten += 1;
+            }
+          } else if (rem.why === "site_unowned") {
+            if (rem.by_install && rem.by_install === installHash) {
+              if (ownedCount >= maxChars) continue;
+              removed.delete(rKey);
+              rowsWritten += 1;
+            } else if (nowSec - rem.at < SITE_UNOWNED_TTL_SEC) {
+              continue;
+            } else {
+              if (ownedCount >= maxChars) continue;
+              removed.delete(rKey);
+              rowsWritten += 1;
+            }
+          } else if (LEGACY_SITE_WHY.has(rem.why)) {
+            if (rem.by_install === installHash) {
+              if (!c.relist) {
+                if (takeoffAsked.length < maxChars) {
+                  takeoffAsked.push({ name: c.name, realm: c.realm, faction: c.faction });
+                }
+                continue;
+              }
+              if (ownedCount >= maxChars) continue;
+              removed.delete(rKey);
+              rowsWritten += 1;
+              writes.push({ op: "relistRemoved", realm: c.realm, key: c.key });
+            } else {
               continue;
             }
-            if (ownedCount >= maxChars) continue;
-            rem.why = rem.why === "site" ? "site_relisted_1" : "site_relisted_2";
-            rowsWritten += 1;
-            writes.push({ op: "relistRemoved", realm: c.realm, key: c.key });
           }
         }
         const existing = names.get(nk(c.realm, c.faction, c.key));
-        const isNewOrTakeover = !existing || (existing.added_by !== installHash && existing.confirmed_day < today - 30);
+        const isNewOrTakeover = !existing || (existing.added_by !== installHash && existing.confirmed_day < today - OWNERSHIP_DAYS);
         if (isNewOrTakeover && ownedCount < maxChars) {
           if (budget.seen + newNamesAdded >= maxDailyNewNames) {
             newNameBudgetExceeded = true;
@@ -134,7 +186,10 @@ export function createFakeStore() {
         if (!prev || s.at >= prev.at) dedupedSeen.set(k, s);
       }
       for (const s of dedupedSeen.values()) {
-        const updated = await this.markSeen({ realm: s.realm, faction: s.faction, key: s.key, at: s.at, place: s.place });
+        const existing = names.get(nk(s.realm, s.faction, s.key));
+        if (!existing || existing.role !== "d") continue;
+        const nextPlace = existing.added_by === installHash ? s.place : existing.place;
+        const updated = await this.markSeen({ realm: s.realm, faction: s.faction, key: s.key, at: s.at, place: nextPlace });
         if (updated) {
           rowsWritten += 1;
           dirtySeen.add(pk(s.realm, s.faction));
@@ -160,6 +215,7 @@ export function createFakeStore() {
         dailyBudget: !addrNewLimitExceeded && newNameBudgetExceeded,
         offApplied: off.length > 0,
         takenOff,
+        takeoffAsked,
       };
     },
     async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy, canAdd = true }) {
@@ -180,7 +236,7 @@ export function createFakeStore() {
         return { changed: true, gained: true };
       }
       if (prev.added_by !== addedBy) {
-        if (prev.confirmed_day >= confirmedDay - 30) {
+        if (prev.confirmed_day >= confirmedDay - OWNERSHIP_DAYS) {
           return { changed: false, gained: false };
         }
         if (!canAdd) return { changed: false, gained: false };
@@ -230,15 +286,40 @@ export function createFakeStore() {
       markDirty(realm, faction);
       return true;
     },
-    async removeBothFactions({ realm, key, why, at, byInstall = "" }) {
+    async removeBothFactions({
+      realm,
+      key,
+      why,
+      at,
+      today = Math.floor(at / 86400),
+      byInstall = "",
+      relistCooldownSec = TAKEOFF_RELIST_COOLDOWN_SEC,
+    }) {
       const prev = removed.get(rk(realm, key));
-      let owner = byInstall;
+      if (why === "site") {
+        if (prev?.why === "strike" || prev?.why === "owner_off") return { ok: true, deleted: false };
+        if (
+          (prev?.why === "site_relisted_1" || prev?.why === "site_relisted_2" || prev?.why === "site_relisted") &&
+          relistCooldownSec > 0 &&
+          at - prev.at < relistCooldownSec
+        ) {
+          return { ok: false, cooldown: true };
+        }
+      }
+      let activeOwner = "";
+      let staleOwner = "";
       let deletedAny = false;
       for (const faction of ["H", "A"]) {
         const k = nk(realm, faction, key);
         const row = names.get(k);
         if (row) {
-          if (!owner) owner = row.added_by;
+          if (why !== "strike") {
+            if (row.confirmed_day >= today - OWNERSHIP_DAYS) {
+              if (!activeOwner) activeOwner = row.added_by;
+            } else if (!staleOwner) {
+              staleOwner = row.added_by;
+            }
+          }
           names.delete(k);
           markDirty(realm, faction);
           deletedAny = true;
@@ -248,32 +329,23 @@ export function createFakeStore() {
         const rec = { realm, key, why: "strike", at, by_install: "" };
         removed.set(rk(realm, key), rec);
         writes.push({ op: "removeBothFactions", ...rec });
-        return;
+        return { ok: true, deleted: deletedAny };
       }
-      if (prev?.why === "strike") return;
-      if (!deletedAny && !prev) return;
-      if (prev?.why === "site_final") {
-        const rec = { realm, key, why: "site_final", at, by_install: "" };
+      if (prev?.why === "strike" || prev?.why === "owner_off") return { ok: true, deleted: false };
+      if (activeOwner) {
+        const rec = { realm, key, why: "site_ask", at, by_install: activeOwner };
         removed.set(rk(realm, key), rec);
         writes.push({ op: "removeBothFactions", ...rec });
-        return;
+        return { ok: true, deleted: deletedAny };
       }
-      if (!deletedAny) return;
-      if (prev?.why === "site_relisted_2") {
-        const rec = { realm, key, why: "site_final", at, by_install: "" };
-        removed.set(rk(realm, key), rec);
-        writes.push({ op: "removeBothFactions", ...rec });
-        return;
+      if (!deletedAny && prev?.why === "site_ask" && at - prev.at < SITE_ASK_TTL_SEC) {
+        return { ok: true, deleted: false };
       }
-      if (prev?.why === "site_relisted_1" || prev?.why === "site_relisted") {
-        const rec = { realm, key, why: "site_2", at, by_install: prev.by_install || owner || "" };
-        removed.set(rk(realm, key), rec);
-        writes.push({ op: "removeBothFactions", ...rec });
-        return;
-      }
-      const rec = { realm, key, why: "site", at, by_install: owner || prev?.by_install || "" };
+      const unownedOwner = staleOwner || byInstall || (prev?.why === "site_ask" ? prev.by_install : "") || "";
+      const rec = { realm, key, why: "site_unowned", at, by_install: unownedOwner };
       removed.set(rk(realm, key), rec);
       writes.push({ op: "removeBothFactions", ...rec });
+      return { ok: true, deleted: deletedAny };
     },
     async clearRemoved({ realm, key }) {
       removed.delete(rk(realm, key));
@@ -282,10 +354,28 @@ export function createFakeStore() {
     // The fake lists are built without channels; test/channels.test.js runs those on the real schema.
     async saveChannels({ installHash, entries, at }) {
       writes.push({ op: "saveChannels", hash: installHash, entries, at });
+      return entries.length * 2;
     },
     async saveServers({ installHash, entries, at }) {
+      if ((await this.countInstallNames(installHash)) === 0) return 0;
       for (const { id, realm } of entries) serverClaims.set(`${id}\0${installHash}`, { server_id: id, install_hash: installHash, realm, at });
       writes.push({ op: "saveServers", hash: installHash, entries, at });
+      return entries.length;
+    },
+    async checkTakeoffDaily(addrHash, today, maxPerDay) {
+      const k = ik(`__addr_takeoff__:${addrHash}`, today);
+      const cur = installs.get(k) || { hash: `__addr_takeoff__:${addrHash}`, day: today, sends: 0, seen: 0 };
+      if (cur.sends >= maxPerDay) return false;
+      cur.sends += 1;
+      installs.set(k, cur);
+      return true;
+    },
+    async recordBudgetWrites(today, count) {
+      if (!count || count <= 0) return;
+      const bk = ik("__daily_budget__", today);
+      const bCur = installs.get(bk) || { hash: "__daily_budget__", day: today, sends: 0, seen: 0 };
+      bCur.sends += count;
+      installs.set(bk, bCur);
     },
     getServerTally() {
       const tally = new Map();
@@ -341,6 +431,9 @@ export function createFakeStore() {
       }
       for (const [k, row] of installs.entries()) {
         if (row.day < today) installs.delete(k);
+      }
+      for (const [k, row] of versions.entries()) {
+        if (row.day < today - 365) versions.delete(k);
       }
       writes.push({ op: "dropOlderThan", cutoffDay, today });
     },

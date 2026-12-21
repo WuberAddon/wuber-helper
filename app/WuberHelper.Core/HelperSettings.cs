@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -240,15 +241,45 @@ public sealed class HelperSettings
         File.Move(tmp, target, overwrite: true);
     }
 
+    public const int MaxApiResponseBytes = 64 * 1024;
+    public const int MaxListResponseBytes = 2 * 1024 * 1024;
+
+    public static SocketsHttpHandler CreateHttpHandler() => new() { AllowAutoRedirect = false };
+
+    public static HttpClient CreateHttpClient() => new(CreateHttpHandler()) { Timeout = TimeSpan.FromSeconds(15) };
+
+    internal static async Task<string?> ReadBodyAsync(HttpContent content, int maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is long declared && declared > maxBytes) return null;
+        await using Stream stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        byte[] chunk = new byte[Math.Min(8192, maxBytes + 1)];
+        int total = 0;
+        while (true)
+        {
+            int toRead = Math.Min(chunk.Length, maxBytes - total + 1);
+            int read = await stream.ReadAsync(chunk.AsMemory(0, toRead), ct);
+            if (read == 0) break;
+            total += read;
+            if (total > maxBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        buffer.Position = 0;
+        using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return await reader.ReadToEndAsync(ct);
+    }
+
     public static async Task<ServiceEndpoints> FetchEndpointsAsync(HttpClient? httpClient = null, CancellationToken ct = default)
     {
         bool owns = httpClient is null;
-        HttpClient client = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        HttpClient client = httpClient ?? CreateHttpClient();
         try
         {
             using HttpResponseMessage res = await client.GetAsync(ServiceEndpoints.RemoteSettingsUrl, ct);
             if (!res.IsSuccessStatusCode) return ServiceEndpoints.BuiltIn;
-            ServiceEndpoints? p = JsonSerializer.Deserialize<ServiceEndpoints>(await res.Content.ReadAsStringAsync(ct));
+            string? body = await ReadBodyAsync(res.Content, MaxApiResponseBytes, ct);
+            if (body is null) return ServiceEndpoints.BuiltIn;
+            ServiceEndpoints? p = JsonSerializer.Deserialize<ServiceEndpoints>(body);
             if (p is { V: 1 } && IsAllowedWuberUrl(p.Service) && IsAllowedWuberUrl(p.Lists)) return p;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { }
@@ -256,8 +287,12 @@ public sealed class HelperSettings
         return ServiceEndpoints.BuiltIn;
     }
 
-    internal static bool IsAllowedWuberUrl(string? url) =>
+    public static bool IsAllowedWuberUrl(string? url) =>
+        !string.IsNullOrEmpty(url) &&
+        !url.Any(char.IsControl) &&
         Uri.TryCreate(url, UriKind.Absolute, out Uri? u) &&
         u.Scheme == Uri.UriSchemeHttps &&
+        u.IsDefaultPort &&
+        string.IsNullOrEmpty(u.UserInfo) &&
         (u.Host.Equals("wuber.io", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".wuber.io", StringComparison.OrdinalIgnoreCase));
 }

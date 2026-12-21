@@ -5,7 +5,7 @@ import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(path, body, headers = {}) {
   return new Request(`https://helper.wuber.io${path}`, {
@@ -64,7 +64,7 @@ test("takeoff checks origin, deletes both factions, and blocks other installs on
   assert.equal(badOrigin.headers.get("access-control-allow-origin"), null);
 
   const okTakeoff = await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
   );
   assert.equal(okTakeoff.status, 200);
   assert.equal(okTakeoff.headers.get("access-control-allow-origin"), "https://wuber.io");
@@ -82,21 +82,6 @@ test("takeoff checks origin, deletes both factions, and blocks other installs on
   assert.equal(resB.status, 200);
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
-  // Ordinary send from the original install does NOT re-list and reports taken_off
-  const resOrd = await handler(
-    post("/v1/send", {
-      v: 1,
-      install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
-    }),
-  );
-  assert.equal(resOrd.status, 200);
-  assert.deepEqual(await resOrd.json(), {
-    ok: true,
-    taken_off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
-  });
-  assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
-
   // Non-boolean relist is dropped by checkCharEntry
   const resBadRelist = await handler(
     post("/v1/send", {
@@ -108,15 +93,19 @@ test("takeoff checks origin, deletes both factions, and blocks other installs on
   assert.deepEqual(await resBadRelist.json(), { ok: true });
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
-  // The install that originally added it CAN re-list it with explicit relist: true
-  const resRelist = await handler(
+  // Next send from the owning install re-lists immediately and returns takeoff_asked
+  const resOrd = await handler(
     post("/v1/send", {
       v: 1,
       install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
     }),
   );
-  assert.deepEqual(await resRelist.json(), { ok: true });
+  assert.equal(resOrd.status, 200);
+  assert.deepEqual(await resOrd.json(), {
+    ok: true,
+    takeoff_asked: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+  });
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
 });
 
@@ -148,7 +137,7 @@ test("strike requires token, blocks all installs, and undo lifts it", async () =
     post(
       "/v1/strike",
       { name: "Mia Farwalker", realm: "EU-PvE", undo: false },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(strikeRes.status, 200);
@@ -156,7 +145,7 @@ test("strike requires token, blocks all installs, and undo lifts it", async () =
 
   // Takeoff must not downgrade strike to site
   await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
   );
 
   // Even the original install with relist:true cannot re-list a struck name, and strike is NOT reported in taken_off
@@ -175,7 +164,7 @@ test("strike requires token, blocks all installs, and undo lifts it", async () =
     post(
       "/v1/strike",
       { name: "Mia Farwalker", realm: "EU-PvE", undo: true },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(undoRes.status, 200);
