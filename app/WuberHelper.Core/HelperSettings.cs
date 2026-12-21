@@ -130,7 +130,7 @@ public sealed class HelperSettings
     public List<string> SentFeedback { get; set; } = new();
     [JsonIgnore]
     public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
-    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "settings.json");
+    public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "WuberHelper", "settings.json");
 
     public static HelperSettings Load(string? path = null)
     {

@@ -5,7 +5,7 @@ public sealed class SendLog(string? path = null)
     public const int MaxEntries = 200;
     private readonly object _gate = new();
     public string FilePath { get; } = string.IsNullOrWhiteSpace(path)
-        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "sent.log")
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "WuberHelper", "sent.log")
         : path;
 
     public void Append(DateTimeOffset at, int statusCode, string json)

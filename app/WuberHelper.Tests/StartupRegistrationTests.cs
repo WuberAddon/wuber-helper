@@ -1,3 +1,4 @@
+using WuberHelper.Core;
 using Xunit;
 
 namespace WuberHelper.Tests;

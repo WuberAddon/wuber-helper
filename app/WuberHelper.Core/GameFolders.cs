@@ -55,8 +55,14 @@ public static class GameFolders
         string? regPath = (readRegistryInstallPath ?? ReadRegistryInstallPath)();
         foreach (string folder in WithParents(regPath)) yield return folder;
 
-        string fallback = string.IsNullOrWhiteSpace(defaultRoot) ? DefaultRoot : defaultRoot;
-        yield return fallback;
+        if (!string.IsNullOrWhiteSpace(defaultRoot)) yield return defaultRoot;
+        else if (OperatingSystem.IsWindows()) yield return DefaultRoot;
+        else
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify);
+            foreach (string folder in WineFolders.Candidates(home, Environment.GetEnvironmentVariable("WINEPREFIX"), GameProcess.RunningUnderWine()))
+                yield return folder;
+        }
     }
 
     // Deep enough to get from an account's SavedVariables folder up to the folder the game is installed in.
@@ -66,7 +72,7 @@ public static class GameFolders
     /// The folder itself, then the folders it sits in. Players point at the folder they know (WTF, AddOns, another
     /// version's folder beside this one), and Windows remembers the path of whichever version was installed last.
     /// </summary>
-    private static List<string> WithParents(string? folder)
+    internal static List<string> WithParents(string? folder)
     {
         List<string> folders = new();
         if (string.IsNullOrWhiteSpace(folder)) return folders;
@@ -252,6 +258,7 @@ public static class GameFolders
 
     private static string? ReadRegistryInstallPath()
     {
+        if (!OperatingSystem.IsWindows()) return null;
         try
         {
             using RegistryKey? key = Registry.LocalMachine.OpenSubKey(RegistrySubKey, writable: false);
