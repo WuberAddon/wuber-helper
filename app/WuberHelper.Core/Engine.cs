@@ -86,9 +86,10 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             if (!NameValidator.IsValidName(ch.Name) || !ListRules.IsValidRealmType(ch.Realm) || !ListRules.IsValidFaction(ch.Faction))
             {
                 // Not picked yet (realm type or side): nothing for this place, but an old listing elsewhere is still taken off.
-                if (ch.PendingOff || ch.WasListed || ch.SentUnconfirmed)
+                if (ch.PendingOff || ch.PendingOwnerOff || ch.WasListed || ch.SentUnconfirmed)
                 {
                     ch.PendingOff = false;
+                    ch.PendingOwnerOff = false;
                     ch.WasListed = false;
                     ch.SentUnconfirmed = false;
                     settingsChanged = true;
@@ -102,6 +103,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         }
         (SendPayload payload, string json) = PayloadBuilder.FitAndSerialize(PayloadBuilder.Build(snapList, settings, _heldLists, _clock()));
         var sentSet = payload.Chars.Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
+        var relistSet = payload.Chars.Where(c => c.Relist).Select(c => (c.Name.ToLowerInvariant(), c.Realm, c.Faction)).ToHashSet();
         var offSet = payload.Off.Select(o => (o.Name.ToLowerInvariant(), o.Realm, o.Faction)).ToHashSet();
         foreach (CharacterChoice ch in settings.Characters)
         {
@@ -110,6 +112,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             {
                 if (!ch.WasListed && !ch.SentUnconfirmed) { ch.SentUnconfirmed = true; settingsChanged = true; }
                 if (ch.PendingOff) { ch.PendingOff = false; settingsChanged = true; }
+                if (ch.PendingOwnerOff) { ch.PendingOwnerOff = false; settingsChanged = true; }
             }
             else if (offSet.Contains(k))
             {
@@ -122,6 +125,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         if (res.Ok)
         {
             var takenOffSet = res.TakenOff.Select(t => (t.Name.ToLowerInvariant(), t.Realm, t.Faction)).ToHashSet();
+            var takeoffAskedSet = res.TakeoffAsked.Select(t => (t.Name.ToLowerInvariant(), t.Realm, t.Faction)).ToHashSet();
             foreach (CharacterChoice ch in settings.Characters)
             {
                 var k = (ch.Name.ToLowerInvariant(), ch.Realm, ch.Faction);
@@ -133,6 +137,9 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                         ch.WasListed = false;
                         ch.SentUnconfirmed = false;
                         ch.PendingOff = false;
+                        ch.PendingOwnerOff = false;
+                        ch.PendingRelist = false;
+                        ch.RemovalAsked = false;
                         ch.TakenOffOnSite = true;
                     }
                     else
@@ -140,7 +147,11 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                         ch.WasListed = true;
                         ch.SentUnconfirmed = false;
                         ch.PendingOff = false;
+                        ch.PendingOwnerOff = false;
+                        ch.PendingRelist = false;
                         ch.TakenOffOnSite = false;
+                        if (takeoffAskedSet.Contains(k)) ch.RemovalAsked = true;
+                        else if (relistSet.Contains(k)) ch.RemovalAsked = false;
                     }
                 }
                 else if (offSet.Contains(k))
@@ -148,6 +159,9 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                     ch.WasListed = false;
                     ch.SentUnconfirmed = false;
                     ch.PendingOff = false;
+                    ch.PendingOwnerOff = false;
+                    ch.PendingRelist = false;
+                    ch.RemovalAsked = false;
                 }
                 ClearOldSideIfTakenOff(ch, offSet);
             }
@@ -163,6 +177,8 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
                     ch.WasListed = false;
                     ch.SentUnconfirmed = false;
                     ch.PendingOff = false;
+                    ch.PendingOwnerOff = false;
+                    ch.RemovalAsked = false;
                 }
                 ClearOldSideIfTakenOff(ch, offSet);
             }
@@ -343,7 +359,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         if (res.Ok)
         {
             settings.PendingForget = false;
-            foreach (CharacterChoice c in settings.Characters) { c.WasListed = false; c.SentUnconfirmed = false; c.PendingOff = false; c.ClearOldListing(); }
+            foreach (CharacterChoice c in settings.Characters) { c.WasListed = false; c.SentUnconfirmed = false; c.PendingOff = false; c.PendingOwnerOff = false; c.PendingRelist = false; c.RemovalAsked = false; c.ClearOldListing(); }
             if (settingsPath is not null) settings.Save(settingsPath);
         }
         return res;

@@ -24,8 +24,11 @@ public sealed class CharacterChoice
     public bool Ticked { get; set; }
     public bool WasListed { get; set; }
     public bool TakenOffOnSite { get; set; }
+    public bool RemovalAsked { get; set; }
+    public bool PendingRelist { get; set; }
     public bool LastKnownListMe { get; set; } = true;
     public bool PendingOff { get; set; }
+    public bool PendingOwnerOff { get; set; }
     public bool SentUnconfirmed { get; set; }
     /// <summary>The side this character was listed under before the player changed it: still to be taken off there with the next send.</summary>
     public string? PreviousFaction { get; set; }
@@ -87,6 +90,9 @@ public sealed class CharacterChoice
         Faction = faction;
         WasListed = false;
         SentUnconfirmed = false;
+        RemovalAsked = false;
+        PendingRelist = false;
+        PendingOwnerOff = false;
         bool backToPrior = priorFaction is not null && priorRealm == realm && priorFaction == faction;
         // Going back to a place that is still waiting to be taken off: an unticked character keeps that removal; a ticked one is listed again.
         PendingOff = backToPrior && !Ticked;
@@ -106,6 +112,24 @@ public sealed class CharacterChoice
     {
         PreviousFaction = null;
         PreviousRealm = null;
+    }
+
+    /// <summary>Keeps this character listed after a removal request and marks relist for the next send.</summary>
+    public void KeepListed()
+    {
+        Ticked = true;
+        PendingRelist = true;
+        RemovalAsked = false;
+    }
+
+    /// <summary>Unticks this character after a removal request and queues an owner-confirmed removal.</summary>
+    public void RemoveFromList()
+    {
+        Ticked = false;
+        PendingOff = true;
+        PendingOwnerOff = true;
+        PendingRelist = false;
+        RemovalAsked = false;
     }
 }
 
@@ -130,7 +154,7 @@ public sealed class HelperSettings
     /// <summary>Ids of the feedback messages already sent, newest last, so none is sent twice.</summary>
     public List<string> SentFeedback { get; set; } = new();
     [JsonIgnore]
-    public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
+    public bool HasPendingRemovals => PendingForget || Characters.Any(c => c.PendingOff || c.PendingOwnerOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)));
     public static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "settings.json");
 
     public static HelperSettings Load(string? path = null)
@@ -183,7 +207,7 @@ public sealed class HelperSettings
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (CharacterChoice c in Characters)
         {
-            if (c.Ticked || c.WasListed || c.SentUnconfirmed || c.PendingOff || c.PreviousFaction is not null) continue;
+            if (c.Ticked || c.WasListed || c.SentUnconfirmed || c.PendingOff || c.PendingOwnerOff || c.PreviousFaction is not null) continue;
             if (twice.Contains(c.Name)) continue;
             List<CharacterRecord> same = fileChars.Where(r => string.Equals(r.Name, c.Name, StringComparison.OrdinalIgnoreCase)).ToList();
             if (same.Count == 0) continue;

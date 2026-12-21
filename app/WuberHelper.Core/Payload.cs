@@ -25,7 +25,11 @@ public sealed record PayloadChar(
     [property: JsonPropertyName("faction")] string Faction,
     [property: JsonPropertyName("role")] string Role,
     [property: JsonPropertyName("relist"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Relist = false);
-public sealed record PayloadOff([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction);
+public sealed record PayloadOff(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("realm")] string Realm,
+    [property: JsonPropertyName("faction")] string Faction,
+    [property: JsonPropertyName("owner_off"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OwnerOff = false);
 public sealed record PayloadSeen([property: JsonPropertyName("name")] string Name, [property: JsonPropertyName("realm")] string Realm, [property: JsonPropertyName("faction")] string Faction, [property: JsonPropertyName("at")] long At, [property: JsonPropertyName("place")] int Place);
 public sealed record SendPayload([property: JsonPropertyName("v")] int V, [property: JsonPropertyName("install")] string Install, [property: JsonPropertyName("chars")] IReadOnlyList<PayloadChar> Chars, [property: JsonPropertyName("off")] IReadOnlyList<PayloadOff> Off, [property: JsonPropertyName("seen")] IReadOnlyList<PayloadSeen> Seen,
     [property: JsonPropertyName("channels"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PayloadChannel>? Channels = null,
@@ -60,6 +64,7 @@ public static class PayloadBuilder
             if (!NameValidator.IsValidName(c.Name) || !ListRules.IsValidRealmType(c.Realm) || !ListRules.IsValidFaction(c.Faction))
             {
                 c.PendingOff = false;
+                c.PendingOwnerOff = false;
                 continue;
             }
             bool hasSnap = CharacterMerge.TryListMe(listMeByChar, c, out bool listMe);
@@ -69,21 +74,21 @@ public static class PayloadBuilder
                 {
                     if (c.Ticked)
                     {
-                        if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite));
+                        if (ListRules.IsValidRole(c.Role) && chars.Count < MaxChars) chars.Add(new(c.Name, c.Realm, c.Faction, c.Role, c.TakenOffOnSite || c.PendingRelist));
                     }
-                    else if (c.WasListed || c.SentUnconfirmed || c.PendingOff)
+                    else if (c.WasListed || c.SentUnconfirmed || c.PendingOff || c.PendingOwnerOff)
                     {
-                        off.Add(new(c.Name, c.Realm, c.Faction));
+                        off.Add(new(c.Name, c.Realm, c.Faction, c.PendingOwnerOff));
                     }
                 }
-                else if (c.Ticked || c.WasListed || c.SentUnconfirmed || c.PendingOff)
+                else if (c.Ticked || c.WasListed || c.SentUnconfirmed || c.PendingOff || c.PendingOwnerOff)
                 {
-                    off.Add(new(c.Name, c.Realm, c.Faction));
+                    off.Add(new(c.Name, c.Realm, c.Faction, c.PendingOwnerOff));
                 }
             }
-            else if (c.PendingOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)))
+            else if (c.PendingOff || c.PendingOwnerOff || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)))
             {
-                off.Add(new(c.Name, c.Realm, c.Faction));
+                off.Add(new(c.Name, c.Realm, c.Faction, c.PendingOwnerOff));
             }
         }
 

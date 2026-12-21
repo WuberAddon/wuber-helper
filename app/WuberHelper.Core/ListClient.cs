@@ -8,9 +8,10 @@ public sealed record TakenOffEntry(string Name, string Realm, string Faction);
 
 public sealed record ListFetchResult(int StatusCode, RealmList? List, string? ETag = null);
 
-public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null, bool OffApplied = false)
+public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null, bool OffApplied = false, IReadOnlyList<TakenOffEntry>? TakeoffAsked = null)
 {
     public IReadOnlyList<TakenOffEntry> TakenOff { get; init; } = TakenOff ?? Array.Empty<TakenOffEntry>();
+    public IReadOnlyList<TakenOffEntry> TakeoffAsked { get; init; } = TakeoffAsked ?? Array.Empty<TakenOffEntry>();
 }
 
 public sealed class ListClient : IDisposable
@@ -198,6 +199,7 @@ public sealed class ListClient : IDisposable
             string? why = null;
             bool offApplied = false;
             List<TakenOffEntry> takenOff = new();
+            List<TakenOffEntry> takeoffAsked = new();
             string? body = await HelperSettings.ReadBodyAsync(res.Content, HelperSettings.MaxApiResponseBytes, ct);
             if (body is null) return new ApiResponse(false, (int)res.StatusCode, null, "Response too large");
             try
@@ -206,24 +208,31 @@ public sealed class ListClient : IDisposable
                 if (doc.RootElement.TryGetProperty("ok", out JsonElement okEl) && okEl.ValueKind is JsonValueKind.True or JsonValueKind.False) ok = ok && okEl.GetBoolean();
                 if (doc.RootElement.TryGetProperty("why", out JsonElement whyEl) && whyEl.ValueKind == JsonValueKind.String) why = whyEl.GetString();
                 if (doc.RootElement.TryGetProperty("off_applied", out JsonElement oaEl) && oaEl.ValueKind == JsonValueKind.True) offApplied = true;
-                if (doc.RootElement.TryGetProperty("taken_off", out JsonElement toEl) && toEl.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (JsonElement item in toEl.EnumerateArray())
-                    {
-                        if (takenOff.Count >= PayloadBuilder.MaxChars) break;
-                        if (item.ValueKind != JsonValueKind.Object) continue;
-                        string? name = item.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
-                        string? realm = item.TryGetProperty("realm", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null;
-                        string? faction = item.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
-                        if (!NameValidator.IsValidName(name) || !ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) continue;
-                        takenOff.Add(new TakenOffEntry(name!, realm!, faction!));
-                    }
-                }
+                takenOff = ParseEntryList(doc.RootElement, "taken_off");
+                takeoffAsked = ParseEntryList(doc.RootElement, "takeoff_asked");
             }
             catch (JsonException) { }
-            return new ApiResponse(ok, (int)res.StatusCode, why, TakenOff: takenOff, OffApplied: offApplied);
+            return new ApiResponse(ok, (int)res.StatusCode, why, TakenOff: takenOff, OffApplied: offApplied, TakeoffAsked: takeoffAsked);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ApiResponse(false, 0, null, ex.Message); }
+    }
+
+    private static List<TakenOffEntry> ParseEntryList(JsonElement root, string propertyName)
+    {
+        List<TakenOffEntry> entries = new();
+        if (!root.TryGetProperty(propertyName, out JsonElement el) || el.ValueKind != JsonValueKind.Array)
+            return entries;
+        foreach (JsonElement item in el.EnumerateArray())
+        {
+            if (entries.Count >= PayloadBuilder.MaxChars) break;
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            string? name = item.TryGetProperty("name", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() : null;
+            string? realm = item.TryGetProperty("realm", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String ? rEl.GetString() : null;
+            string? faction = item.TryGetProperty("faction", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String ? fEl.GetString() : null;
+            if (!NameValidator.IsValidName(name) || !ListRules.IsValidRealmType(realm) || !ListRules.IsValidFaction(faction)) continue;
+            entries.Add(new TakenOffEntry(name!, realm!, faction!));
+        }
+        return entries;
     }
 
     public void Dispose() { if (_ownsClient) _http.Dispose(); }
