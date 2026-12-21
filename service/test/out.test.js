@@ -82,21 +82,6 @@ test("takeoff checks origin, deletes both factions, and blocks other installs on
   assert.equal(resB.status, 200);
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
-  // Ordinary send from the original install does NOT re-list and reports taken_off
-  const resOrd = await handler(
-    post("/v1/send", {
-      v: 1,
-      install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
-    }),
-  );
-  assert.equal(resOrd.status, 200);
-  assert.deepEqual(await resOrd.json(), {
-    ok: true,
-    taken_off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
-  });
-  assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
-
   // Non-boolean relist is dropped by checkCharEntry
   const resBadRelist = await handler(
     post("/v1/send", {
@@ -108,15 +93,19 @@ test("takeoff checks origin, deletes both factions, and blocks other installs on
   assert.deepEqual(await resBadRelist.json(), { ok: true });
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
-  // The install that originally added it CAN re-list it with explicit relist: true
-  const resRelist = await handler(
+  // Next send from the owning install re-lists immediately and returns takeoff_asked
+  const resOrd = await handler(
     post("/v1/send", {
       v: 1,
       install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
     }),
   );
-  assert.deepEqual(await resRelist.json(), { ok: true });
+  assert.equal(resOrd.status, 200);
+  assert.deepEqual(await resOrd.json(), {
+    ok: true,
+    takeoff_asked: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+  });
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
 });
 

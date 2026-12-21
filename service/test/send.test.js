@@ -187,7 +187,7 @@ test("repeat send on same day skips write and dirty; role change or new day writ
   assert.equal(store.isDirty("EU-PvE", "H"), true);
 });
 
-test("existing name keeps first owner until 30 days unconfirmed", async () => {
+test("existing name keeps first owner until 7 days unconfirmed", async () => {
   const store = createFakeStore();
   let nowSec = 1765000000;
   const handler = createHandler({ store, env: ENV, now: () => nowSec });
@@ -266,7 +266,7 @@ test("existing name keeps first owner until 30 days unconfirmed", async () => {
   await handler(post("/v1/forget", { v: 1, install: INSTALL_A }));
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
 
-  // Stale takeover: A lists Old Char at day0_old; at +30 days B cannot take over; at +31 days B can
+  // Stale takeover: A lists Old Char at day0_old; at +7 days B cannot take over; at +8 days B can
   await handler(
     post("/v1/send", {
       v: 1,
@@ -276,7 +276,7 @@ test("existing name keeps first owner until 30 days unconfirmed", async () => {
   );
   const oldDay = Math.floor(nowSec / 86400);
 
-  nowSec += 30 * 86400;
+  nowSec += 7 * 86400;
   await handler(
     post("/v1/send", {
       v: 1,
@@ -298,7 +298,7 @@ test("existing name keeps first owner until 30 days unconfirmed", async () => {
   );
   const taken = store.getName("EU-PvE", "H", "old char");
   assert.notEqual(taken.added_by, ownerHashA);
-  assert.equal(taken.confirmed_day, oldDay + 31);
+  assert.equal(taken.confirmed_day, oldDay + 8);
   assert.equal(store.isDirty("EU-PvE", "H"), true);
 
   // New owner B can now remove it via off

@@ -89,7 +89,7 @@ test("every D1 query uses a primary key or an index", async () => {
   }
 });
 
-test("D1 upsertName skips no-op writes, preserves first owner, and allows 30-day stale takeover", async () => {
+test("D1 upsertName skips no-op writes, preserves first owner, and allows 7-day stale takeover", async () => {
   const rows = new Map();
   const queries = [];
   const db = {
@@ -172,18 +172,18 @@ test("D1 upsertName skips no-op writes, preserves first owner, and allows 30-day
   assert.equal(queries.length, 3);
   assert.equal(rows.get("EU-PvE\0H\0mia farwalker").role, "c");
 
-  // Different owner within 30 days: 1 SELECT only, 0 writes
+  // Different owner within 7 days: 1 SELECT only, 0 writes
   queries.length = 0;
   await store.upsertName({
-    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "r", confirmedDay: 130, addedBy: "h2",
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "r", confirmedDay: 107, addedBy: "h2",
   });
   assert.equal(queries.length, 1);
   assert.equal(rows.get("EU-PvE\0H\0mia farwalker").added_by, "h1");
 
-  // Different owner past 30 days (day 131): SELECT + UPDATE + markDirty
+  // Different owner past 7 days (day 108): SELECT + UPDATE + markDirty
   queries.length = 0;
   await store.upsertName({
-    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "r", confirmedDay: 131, addedBy: "h2",
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "r", confirmedDay: 108, addedBy: "h2",
   });
   assert.equal(queries.length, 3);
   assert.equal(rows.get("EU-PvE\0H\0mia farwalker").added_by, "h2");
@@ -213,7 +213,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
       const r = names.get(`${args[0]}\0${args[1]}\0${args[2]}`);
       return { results: r ? [r] : [] };
     }
-    if (s.startsWith("select realm, key, why, by_install from removed")) {
+    if (s.startsWith("select realm, key, why, at, by_install from removed")) {
       const r = removed.get(`${args[0]}\0${args[1]}`);
       return { results: r ? [r] : [] };
     }
@@ -340,51 +340,36 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
   assert.equal(lists.get("EU-PvE\0H").ver, verBefore);
 });
 
-test("D1 removeBothFactions allows 2 relists and locks site_final on 3rd takeoff", async () => {
+test("D1 removeBothFactions records site_ask for active owner and never creates site_final", async () => {
   const db = createSqliteD1Db();
   const store = createD1Store(db);
+  const day = 20430;
+  const nowSec = day * 86400 + 100;
 
-  // 1st list -> 1st takeoff -> site
+  // 1st list -> 1st takeoff -> site_ask
   await store.upsertName({
-    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: 20430, addedBy: "h1",
+    realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: day, addedBy: "h1",
   });
-  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 100 });
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
+  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: nowSec, today: day });
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_ask");
 
-  // 1st relist -> 2nd takeoff -> site_2
-  await store.applySend({
-    installHash: "h1",
-    today: 20430,
-    off: [],
-    chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
-    seen: [],
-  });
-  assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
-  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 200 });
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_2");
+  // Next send re-lists immediately and returns takeoffAsked
+  for (let i = 1; i <= 3; i++) {
+    const res = await store.applySend({
+      installHash: "h1",
+      today: day,
+      nowSec: nowSec + i * 100,
+      off: [],
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: false }],
+      seen: [],
+    });
+    assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
+    assert.deepEqual(res.takeoffAsked, [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }]);
+    assert.equal(await store.isRemoved("EU-PvE", "mia farwalker"), null);
 
-  // 2nd relist -> 3rd takeoff -> site_final
-  await store.applySend({
-    installHash: "h1",
-    today: 20430,
-    off: [],
-    chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
-    seen: [],
-  });
-  assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
-  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 300 });
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_final");
-
-  // 4th attempt (3rd relist) refused and reported in takenOff
-  const res = await store.applySend({
-    installHash: "h1",
-    today: 20430,
-    off: [],
-    chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
-    seen: [],
-  });
-  assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), false);
-  assert.deepEqual(res.takenOff, [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }]);
+    await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: nowSec + i * 100 + 50, today: day });
+    assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_ask");
+  }
 });
 
 function createSqliteD1Db() {

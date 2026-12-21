@@ -99,7 +99,8 @@ export function checkOffEntry(entry) {
   const realm = checkRealm(entry.realm);
   const faction = checkFaction(entry.faction);
   if (!name || !realm || !faction) return null;
-  return { name, key: nameKey(name), realm, faction };
+  if (entry.owner_off !== undefined && typeof entry.owner_off !== "boolean") return null;
+  return { name, key: nameKey(name), realm, faction, owner_off: entry.owner_off === true };
 }
 
 export function checkSeenEntry(entry, nowSec) {

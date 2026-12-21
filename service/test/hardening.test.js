@@ -133,7 +133,7 @@ test("item 5: daily write-budget guard refuses /v1/send at limit while /v1/takeo
   assert.equal(rStrike.status, 200);
 });
 
-test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64, ignores unlisted names, and locks after second takeoff", async () => {
+test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64, records site_unowned/site_ask, and never sets site_final", async () => {
   const store = createFakeStore();
   const handler = createHandler({ store, env: ENV, now: () => 1765091400 });
 
@@ -158,10 +158,10 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
   );
   assert.equal(okFetchSite.status, 200);
 
-  // Taking off an unlisted name does not pollute removed
-  assert.equal(await store.isRemoved("EU-PvE", "ghost nobody"), null);
+  // Taking off an unlisted name records site_unowned
+  assert.equal((await store.isRemoved("EU-PvE", "ghost nobody"))?.why, "site_unowned");
 
-  // List Mia, take off 1st time -> relist 1st time works -> take off 2nd time -> relist 2nd time works -> take off 3rd time -> site_final
+  // List Mia, repeated website removals set site_ask and never lock site_final
   await handler(
     post("/v1/send", {
       v: 1,
@@ -170,67 +170,57 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
     }, { "cf-connecting-ip": "198.51.100.10" }),
   );
 
-  // 1st takeoff -> why = 'site'
+  // 1st takeoff -> why = 'site_ask'
   await handler(
     post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::2" }),
   );
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_ask");
 
-  // Repeated takeoff while already off does NOT advance count
+  // Repeated takeoff while already off keeps site_ask
   await handler(
     post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::3" }),
   );
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site");
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_ask");
 
-  // 1st relist by owner succeeds
+  // Next send by owner re-lists immediately and returns takeoff_asked
   const relist1 = await handler(
     post("/v1/send", {
       v: 1,
       install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
     }, { "cf-connecting-ip": "198.51.100.10" }),
   );
-  assert.deepEqual(await relist1.json(), { ok: true });
+  assert.deepEqual(await relist1.json(), {
+    ok: true,
+    takeoff_asked: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+  });
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
 
-  // 2nd takeoff -> why = 'site_2'
+  // 2nd and 3rd takeoffs still set site_ask (never site_2 or site_final)
   await handler(
     post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::4" }),
   );
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_2");
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_ask");
 
-  // 2nd relist by owner still succeeds
   const relist2 = await handler(
     post("/v1/send", {
       v: 1,
       install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
     }, { "cf-connecting-ip": "198.51.100.10" }),
   );
-  assert.deepEqual(await relist2.json(), { ok: true });
+  assert.deepEqual(await relist2.json(), {
+    ok: true,
+    takeoff_asked: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
+  });
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
 
-  // 3rd takeoff -> why = 'site_final' (for good, regardless of install)
   await handler(
     post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": "2001:db8:1:2::5" }),
   );
-  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_final");
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_ask");
 
-  // 4th attempt (3rd relist) is refused AND reports Mia in taken_off
-  const relist3 = await handler(
-    post("/v1/send", {
-      v: 1,
-      install: INSTALL_A,
-      chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
-    }, { "cf-connecting-ip": "198.51.100.10" }),
-  );
-  assert.deepEqual(await relist3.json(), {
-    ok: true,
-    taken_off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H" }],
-  });
-  assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
-
-  // Strike undo clears site_final
+  // Strike undo clears removed
   await handler(
     post("/v1/strike", { name: "Mia Farwalker", realm: "EU-PvE", undo: true }, { authorization: "Bearer secret-admin" }),
   );
