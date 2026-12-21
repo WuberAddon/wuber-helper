@@ -277,6 +277,29 @@ test("buildAllLists builds all 16 lists from 5,000 fake names in under 50 ms (me
   );
 });
 
+test("GET /v1/list replies let any web page read them (the wuber.io growing card)", async () => {
+  const backing = createInMemoryNameBacking();
+  const body = buildListPayload("EU-PvE", "H", [{ name: "Mia Farwalker", role: "d", last_open: 1765091400, place: 3 }], 1765093320);
+  backing.setClean("EU-PvE", "H", body, 1765093320);
+  const handler = createListHandler({ listStore: backing.listStore });
+
+  const hit = await handler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json", { headers: { origin: "https://wuber.io" } }));
+  assert.equal(hit.status, 200);
+  assert.equal(hit.headers.get("access-control-allow-origin"), "*");
+
+  const etag = hit.headers.get("etag");
+  const same = await handler(new Request("https://helper.wuber.io/v1/list/EU-PvE/H.json", { headers: { "if-none-match": etag } }));
+  assert.equal(same.status, 304);
+  assert.equal(same.headers.get("access-control-allow-origin"), "*");
+
+  const empty = await handler(new Request("https://helper.wuber.io/v1/list/US-HC/A.json"));
+  assert.equal(empty.headers.get("access-control-allow-origin"), "*");
+
+  const missing = await handler(new Request("https://helper.wuber.io/v1/list/Mars/H.json"));
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("access-control-allow-origin"), "*");
+});
+
 test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list for all 16 pairs, and 404s unknown", async () => {
   const backing = createInMemoryNameBacking();
   const body = buildListPayload("EU-PvE", "H", [{ name: "Mia Farwalker", role: "d", last_open: 1765091400, place: 3 }], 1765093320);
