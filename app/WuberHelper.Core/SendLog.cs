@@ -1,16 +1,22 @@
+using System.Text.RegularExpressions;
+
 namespace WuberHelper.Core;
 
 public sealed class SendLog(string? path = null)
 {
     public const int MaxEntries = 200;
+    private static readonly Regex InstallFieldPattern = new("(\"install\"\\s*:\\s*\")[^\"\\\\]+(\")", RegexOptions.CultureInvariant);
     private readonly object _gate = new();
     public string FilePath { get; } = string.IsNullOrWhiteSpace(path)
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "sent.log")
         : path;
 
+    public static string MaskInstallId(string text) => InstallFieldPattern.Replace(text, "$1<redacted>$2");
+
     public void Append(DateTimeOffset at, int statusCode, string json)
     {
-        string entry = $"{at.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}\t{statusCode}\t{json.Replace('\r', ' ').Replace('\n', ' ')}";
+        string masked = MaskInstallId(json.Replace('\r', ' ').Replace('\n', ' '));
+        string entry = $"{at.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}\t{statusCode}\t{masked}";
         lock (_gate)
         {
             string? dir = Path.GetDirectoryName(FilePath);

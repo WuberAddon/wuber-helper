@@ -8,7 +8,7 @@ public static class SavedFileReader
 {
     public const long MaxFileSizeBytes = 50L * 1024 * 1024;
 
-    public static SavedFileReadResult ReadFile(string filePath, string? accountName = null)
+    public static SavedFileReadResult ReadFile(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath)) return SavedFileReadResult.Fail("Missing file path.");
 
@@ -40,8 +40,7 @@ public static class SavedFileReader
             return SavedFileReadResult.Fail(ex.Message);
         }
 
-        string resolvedAccount = accountName ?? InferAccountName(filePath);
-        return SavedFileReadResult.Ok(BuildSnapshot(resolvedAccount, wuberDb) with { WrittenAtUtc = WrittenAt(filePath) });
+        return SavedFileReadResult.Ok(BuildSnapshot(wuberDb) with { WrittenAtUtc = WrittenAt(filePath) });
     }
 
     private static DateTime? WrittenAt(string filePath)
@@ -50,18 +49,11 @@ public static class SavedFileReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string InferAccountName(string filePath)
-    {
-        string? svDir = Path.GetDirectoryName(filePath);
-        string? accDir = svDir is null ? null : Path.GetDirectoryName(svDir);
-        return string.IsNullOrEmpty(accDir) ? string.Empty : Path.GetFileName(accDir);
-    }
-
-    private static AccountSnapshot BuildSnapshot(string accountName, Dictionary<string, object?>? db)
+    private static AccountSnapshot BuildSnapshot(Dictionary<string, object?>? db)
     {
         if (db is null)
         {
-            return new AccountSnapshot(accountName, null, Array.Empty<CharacterRecord>(), Array.Empty<DriverSighting>());
+            return new AccountSnapshot(string.Empty, null, Array.Empty<CharacterRecord>(), Array.Empty<DriverSighting>());
         }
 
         string? accountRuleset = db.TryGetValue("ruleset", out object? rsObj) && rsObj is string rs && !string.IsNullOrWhiteSpace(rs)
@@ -152,7 +144,7 @@ public static class SavedFileReader
             }
         }
 
-        return new AccountSnapshot(accountName, accountRuleset, characters, sightings, feedback) { Channels = ReadChannelWorlds(db) };
+        return new AccountSnapshot(string.Empty, accountRuleset, characters, sightings, feedback) { Channels = ReadChannelWorlds(db) };
     }
 
     // WuberDB.chanCycle.worlds["<realm type>|<H or A>"]; anything else (none, or one list for the whole account) is nothing.

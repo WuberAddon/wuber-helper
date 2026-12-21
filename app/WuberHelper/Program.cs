@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using WuberHelper.Core;
 
 namespace WuberHelper;
@@ -83,6 +84,30 @@ internal static class Program
     /// <summary>The error log is kept under this size: past it, it becomes error.old.log (one old copy) and a new one starts.</summary>
     internal const long ErrorLogMaxBytes = 1024 * 1024;
 
+    private static readonly object ErrorLogGate = new();
+    private static readonly Regex WindowsUserPathPattern = new(@"[A-Za-z]:[/\\]Users[/\\][^/\\\s""':;,\)\]]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex WtfAccountSegmentPattern = new(@"(WTF[/\\]Account[/\\])([^/\\\s""':;,\)\]]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static string RedactErrorText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        string result = ReplacePath(text, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "<localappdata>");
+        result = ReplacePath(result, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "<user>");
+        result = WindowsUserPathPattern.Replace(result, "<user>");
+        result = WtfAccountSegmentPattern.Replace(result, "$1<account>");
+        return result;
+    }
+
+    private static string ReplacePath(string text, string folder, string placeholder)
+    {
+        if (string.IsNullOrEmpty(folder)) return text;
+        string result = text.Replace(folder, placeholder, StringComparison.OrdinalIgnoreCase);
+        string slashFolder = folder.Replace('\\', '/');
+        if (!string.Equals(slashFolder, folder, StringComparison.Ordinal))
+            result = result.Replace(slashFolder, placeholder, StringComparison.OrdinalIgnoreCase);
+        return result;
+    }
+
     internal static void LogUnhandledError(string source, Exception ex, string? logPath = null)
     {
         try
@@ -90,12 +115,16 @@ internal static class Program
             string path = string.IsNullOrWhiteSpace(logPath)
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WuberHelper", "error.log")
                 : logPath;
-            string? dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var existing = new FileInfo(path);
-            if (existing.Exists && existing.Length >= ErrorLogMaxBytes)
-                File.Move(path, Path.ChangeExtension(path, ".old.log"), overwrite: true);
-            File.AppendAllText(path, $"[{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ}] [{source}] {ex}{Environment.NewLine}");
+            string line = $"[{DateTimeOffset.UtcNow:yyyy-MM-ddTHH:mm:ssZ}] [{source}] {RedactErrorText(ex.ToString())}{Environment.NewLine}";
+            lock (ErrorLogGate)
+            {
+                string? dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var existing = new FileInfo(path);
+                if (existing.Exists && existing.Length >= ErrorLogMaxBytes)
+                    File.Move(path, Path.ChangeExtension(path, ".old.log"), overwrite: true);
+                File.AppendAllText(path, line);
+            }
         }
         catch
         {
