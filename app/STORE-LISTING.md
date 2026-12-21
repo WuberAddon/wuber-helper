@@ -34,8 +34,9 @@ Only seven things are sent:
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 
 ## What's new in this version
-- Helps Wuber 2.9.0 and later tell your realm type by itself: the Helper shares which realm type each game server is (the server number and realm type only, never your characters) and passes the table players build together on to Wuber.
-- A broken entry in the shared list can no longer stop the game loading the Helper's data. The Helper keeps the last good file instead.
+- The Helper now tells you if someone asks the website to take one of your characters off the list, with **Keep it listed** and **Remove it** buttons right in the window.
+- Its logs and error files now hide your Windows user name and game account folder.
+- It checks the server's replies more strictly.
 
 ## Links
 - **Privacy policy URL:** https://wuber.io/privacy/helper/
