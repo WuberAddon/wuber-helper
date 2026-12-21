@@ -22,7 +22,7 @@ export const MAX_NEW_NAMES_PER_ADDR_DAY = 100;
 export const MAX_COUNTER_ENTRIES = 5000;
 export const MAX_SEEN_PER_DAY = 1000;
 export const MAX_SEEN_PER_SEND = 200;
-export const MAX_SEEN_FUTURE_SKEW_SEC = 60;
+export const MAX_SEEN_FUTURE_SKEW_SEC = 600;
 export const SEEN_WINDOW_SEC = 30 * 86400;
 export const MAX_SEEN_PLACE = 100000;
 export const MAX_TAKEOFF_PER_HOUR = 5;
@@ -104,7 +104,8 @@ export function checkOffEntry(entry) {
   const realm = checkRealm(entry.realm);
   const faction = checkFaction(entry.faction);
   if (!name || !realm || !faction) return null;
-  return { name, key: nameKey(name), realm, faction };
+  if (entry.owner_off !== undefined && typeof entry.owner_off !== "boolean") return null;
+  return { name, key: nameKey(name), realm, faction, owner_off: entry.owner_off === true };
 }
 
 export function checkSeenEntry(entry, nowSec) {
@@ -116,12 +117,14 @@ export function checkSeenEntry(entry, nowSec) {
   const place = entry.place === undefined ? 0 : entry.place;
   if (!name || !realm || !faction) return null;
   if (!Number.isInteger(at) || at < 0) return null;
+  let seenAt = at;
   if (typeof nowSec === "number") {
     if (at > nowSec + MAX_SEEN_FUTURE_SKEW_SEC) return null;
     if (at < Math.max(0, nowSec - SEEN_WINDOW_SEC)) return null;
+    if (seenAt > nowSec) seenAt = nowSec;
   }
   if (!Number.isInteger(place) || place < 0 || place > MAX_SEEN_PLACE) return null;
-  return { name, key: nameKey(name), realm, faction, at, place };
+  return { name, key: nameKey(name), realm, faction, at: seenAt, place };
 }
 
 export function utcDay(epochSec) {

@@ -76,7 +76,7 @@ test("takeoff requires sec-fetch-site same-site, enforces tighter hourly and dai
   );
   assert.equal(missingHeader.status, 403);
 
-  // List character, take off once, relist once, then immediate second takeoff is blocked by cooldown
+  // List character, take off once -> site_ask, owner send re-lists with takeoff_asked (#56 behaviour)
   await handler(
     post(
       "/v1/send",
@@ -98,6 +98,7 @@ test("takeoff requires sec-fetch-site same-site, enforces tighter hourly and dai
   );
   assert.equal(t1.status, 200);
   assert.equal(store.getName("EU-PvE", "H", "mia farwalker"), null);
+  assert.equal((await store.isRemoved("EU-PvE", "mia farwalker"))?.why, "site_ask");
 
   nowSec += 60;
   const relist = await handler(
@@ -106,7 +107,7 @@ test("takeoff requires sec-fetch-site same-site, enforces tighter hourly and dai
       {
         v: 1,
         install: INSTALL_A,
-        chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
+        chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }],
       },
       { "cf-connecting-ip": "198.51.100.1" },
     ),
@@ -114,17 +115,32 @@ test("takeoff requires sec-fetch-site same-site, enforces tighter hourly and dai
   assert.equal(relist.status, 200);
   assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
 
-  // Immediate takeoff right after relist is refused and keeps character listed
-  nowSec += 60;
-  const t2Early = await handler(
+  // Legacy site_relisted_1 row still enforces 24-hour relist cooldown on /v1/takeoff
+  const db = sqliteD1();
+  const d1Store = createD1Store(db);
+  const hD1 = createHandler({ store: d1Store, env: ENV, now: () => nowSec });
+  const today = Math.floor(nowSec / 86400);
+  await d1Store.upsertName({
+    realm: "EU-PvE",
+    faction: "H",
+    key: "legacy relist",
+    name: "Legacy Relist",
+    role: "d",
+    confirmedDay: today,
+    addedBy: "h1",
+  });
+  db.raw
+    .prepare("INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'site_relisted_1', ?, 'h1')")
+    .run("EU-PvE", "legacy relist", nowSec - 60);
+  const tLegacyEarly = await hD1(
     post(
       "/v1/takeoff",
-      { name: "Mia Farwalker", realm: "EU-PvE" },
+      { name: "Legacy Relist", realm: "EU-PvE" },
       { origin: "https://wuber.io", "sec-fetch-site": "same-site", "cf-connecting-ip": "198.51.100.3" },
     ),
   );
-  assert.equal(t2Early.status, 429);
-  assert.ok(store.getName("EU-PvE", "H", "mia farwalker"));
+  assert.equal(tLegacyEarly.status, 429);
+  assert.equal(await d1Store.hasName("EU-PvE", "H", "legacy relist"), true);
 
   // Daily per-IP cap across multiple hours
   const ipDaily = "198.51.100.50";
@@ -233,12 +249,18 @@ test("feedback sets flags 4, strips format characters, and honors FEEDBACK_LIMIT
   assert.equal(rBound.status, 429);
 });
 
-test("saveServers requires owned character, seen caps future skew at 60s, and non-owner seen preserves driver place", async () => {
-  assert.equal(MAX_SEEN_FUTURE_SKEW_SEC, 60);
+test("saveServers requires owned character, seen clamps future skew up to 600s, and non-owner seen preserves driver place", async () => {
+  assert.equal(MAX_SEEN_FUTURE_SKEW_SEC, 600);
+  const clampedMid = checkSeenEntry({ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", at: NOW + 180, place: 1 }, NOW);
+  assert.equal(clampedMid?.at, NOW);
+  const clampedEdge = checkSeenEntry({ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", at: NOW + 600, place: 1 }, NOW);
+  assert.equal(clampedEdge?.at, NOW);
   assert.equal(
-    checkSeenEntry({ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", at: NOW + 61, place: 1 }, NOW),
+    checkSeenEntry({ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", at: NOW + 601, place: 1 }, NOW),
     null,
   );
+  const pastEntry = checkSeenEntry({ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", at: NOW - 30, place: 1 }, NOW);
+  assert.equal(pastEntry?.at, NOW - 30);
 
   // D1 store: install with no characters cannot save server claims
   const db = sqliteD1();

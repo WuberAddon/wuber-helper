@@ -12,7 +12,7 @@ This Cloudflare Worker stores and serves the sixteen Wuber Helper character list
 The D1 database has seven tables:
 
 - **`names`**: character name, realm type, faction, role (`d` driver, `c` clicker, `r` rider), last heard open timestamp, place number, last confirmed UTC day, and a salted SHA-256 hash of the install ID that added it.
-- **`removed`**: characters taken off via the website (`why = site`, recording the salted hash of the install that added them) or struck by an administrator (`why = strike`), per realm type.
+- **`removed`**: characters taken off via the website (`why = site_ask` for active owners, `why = site_unowned` for unowned/stale entries), by the owner (`why = owner_off`), or struck by an administrator (`why = strike`), per realm type.
 - **`installs`**: daily send, sighting, new-name, and takeoff counts per salted install hash or salted IP-prefix hash (IPv6 `/64`), used only for daily rate limits and cleared after the UTC day ends.
 - **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 16 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`.
 - **`helper_versions`**: how many uploads arrived each day from each Helper version (`none` when it sent no version), and how many of those were not stored. No install numbers, addresses or names. Pruned after 365 days.
@@ -52,7 +52,7 @@ A message a player sends from inside the game is forwarded to a private Discord 
 - At most 60 sends and 1,000 sightings per install per UTC day.
 - At most 200 sightings per send request.
 - Maximum request body size of 16 KB.
-- Website takeoff limit: **5 an hour and 10 a day per address**, with a 24-hour cooldown after a relist.
+- Website takeoff limit: **5 an hour and 10 a day per address**, with a 24-hour cooldown on legacy relisted entries.
 - At most 2,000 entries per list file (ordered: drivers newest `last_open` first, then clickers, then riders).
 - Any character not confirmed by a Helper for 30 days is automatically removed by the scheduled job.
 
@@ -60,7 +60,7 @@ A message a player sends from inside the game is forwarded to a private Discord 
 
 - **Unticking in the Helper (`POST /v1/send` `off`):** immediately deletes the character if it was added by that install.
 - **Forgetting an install (`POST /v1/forget`):** deletes every character added by that install.
-- **Website removal (`POST /v1/takeoff`):** accepted only from origin `https://wuber.io`. Deletes the character on both factions for that realm type and records `why = site`. An ordinary send no longer re-lists a site-removed name; instead the send answer includes `taken_off` for that character so the Helper unticks it, and only an explicit send with `"relist": true` from the install that first added it lists it again. (Because the website does not ask for proof of ownership, checking the first install is the closest the service can come to its owner's own Helper.)
+- **Website removal (`POST /v1/takeoff`):** accepted only from origin `https://wuber.io` with `Sec-Fetch-Site: same-site`. Deletes the character on both factions for that realm type and records `why = site_ask` if actively owned (within 7 days) or `why = site_unowned` (30-day block for others). An active owner's next send re-lists the character and receives `takeoff_asked` so the Helper can ask the player whether to keep it off (`owner_off: true`).
 - **Administrator strike (`POST /v1/strike`):** requires `Authorization: Bearer <ADMIN_TOKEN>`. Deletes the character on both factions and blocks it from being listed again by any install, even with `"relist": true`, until `undo: true` is sent.
 
 ## Endpoints
