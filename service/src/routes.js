@@ -259,7 +259,7 @@ export function createHandler({
       const name = checkName(parsed.data.name);
       const realm = checkRealm(parsed.data.realm);
       if (!name || !realm) return jsonResponse(400, { ok: false, why: "bad_body" }, cors);
-      await store.removeBothFactions({ realm, key: nameKey(name), why: "site", at: nowSec });
+      await store.removeBothFactions({ realm, key: nameKey(name), why: "site", at: nowSec, today: utcDay(nowSec) });
       await listsChanged(ctx);
       return jsonResponse(200, { ok: true }, cors);
     }
@@ -373,6 +373,7 @@ export function createHandler({
         installHash,
         addrHash,
         today,
+        nowSec,
         off: offEntries,
         chars: dropped ? [] : charEntries,
         seen: dropped ? [] : seenEntries,
@@ -412,7 +413,12 @@ export function createHandler({
       if (res.dailyBudget) {
         return jsonResponse(429, res.offApplied ? { ok: false, why: "daily_budget", off_applied: true } : { ok: false, why: "daily_budget" });
       }
-      return jsonResponse(200, { ok: true, ...(res.takenOff.length > 0 ? { taken_off: res.takenOff } : {}), ...update });
+      return jsonResponse(200, {
+        ok: true,
+        ...(res.takenOff.length > 0 ? { taken_off: res.takenOff } : {}),
+        ...(res.takeoffAsked?.length > 0 ? { takeoff_asked: res.takeoffAsked } : {}),
+        ...update,
+      });
     }
 
     return jsonResponse(404, { ok: false, why: "not_found" });

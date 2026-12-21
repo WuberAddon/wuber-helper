@@ -1,5 +1,5 @@
 import { CHANNEL_REFRESH_SEC } from "./channels.js";
-import { assertStore } from "./store.js";
+import { LEGACY_SITE_WHY, OWNERSHIP_DAYS, SITE_ASK_TTL_SEC, SITE_UNOWNED_TTL_SEC, assertStore } from "./store.js";
 
 /** Create a Cloudflare D1-backed store; every query uses a primary key or index. */
 export function createD1Store(db) {
@@ -18,6 +18,7 @@ export function createD1Store(db) {
       installHash,
       addrHash = "",
       today,
+      nowSec = today * 86400,
       off,
       chars,
       seen,
@@ -42,11 +43,15 @@ export function createD1Store(db) {
       }
 
       const nameKeysToRead = new Map();
+      const remKeysToRead = new Map();
       for (const o of off) {
         const k = nk(o.realm, o.faction, o.key);
         if (!nameKeysToRead.has(k)) nameKeysToRead.set(k, { realm: o.realm, faction: o.faction, key: o.key });
+        if (o.owner_off) {
+          const rKey = rk(o.realm, o.key);
+          if (!remKeysToRead.has(rKey)) remKeysToRead.set(rKey, { realm: o.realm, key: o.key });
+        }
       }
-      const remKeysToRead = new Map();
       for (const c of chars) {
         const rKey = rk(c.realm, c.key);
         if (!remKeysToRead.has(rKey)) remKeysToRead.set(rKey, { realm: c.realm, key: c.key });
@@ -72,14 +77,14 @@ export function createD1Store(db) {
         );
       }
       for (const r of remList) {
-        readStmts.push(q("SELECT realm, key, why, by_install FROM removed WHERE realm = ? AND key = ?", r.realm, r.key));
+        readStmts.push(q("SELECT realm, key, why, at, by_install FROM removed WHERE realm = ? AND key = ?", r.realm, r.key));
       }
 
       const readRes = await db.batch(readStmts);
       const countRow = readRes[0]?.results?.[0];
       const counts = countRow ? { sends: countRow.sends, seen: countRow.seen } : { sends: 0, seen: 0 };
       if (counts.sends >= maxSendsPerDay) {
-        return { rateLimited: true, dailyBudget: false, takenOff: [] };
+        return { rateLimited: true, dailyBudget: false, takenOff: [], takeoffAsked: [] };
       }
       const budgetRow = readRes[1]?.results?.[0];
       const budgetRows = budgetRow ? budgetRow.sends : 0;
@@ -107,6 +112,33 @@ export function createD1Store(db) {
       for (const o of off) {
         const k = nk(o.realm, o.faction, o.key);
         const prev = nameMap.get(k);
+        const rKey = rk(o.realm, o.key);
+        const rem = remMap.get(rKey);
+        if (o.owner_off) {
+          const ownsName = Boolean(prev && prev.added_by === installHash);
+          const ownsRemoved = Boolean(rem && rem.by_install === installHash);
+          if (!ownsName && !ownsRemoved) continue;
+          if (ownsName) {
+            writeStmts.push(
+              q("DELETE FROM names WHERE realm = ? AND faction = ? AND key = ? AND added_by = ?", o.realm, o.faction, o.key, installHash),
+            );
+            nameMap.delete(k);
+            ownedCount = Math.max(0, ownedCount - 1);
+            dirtyLists.add(pk(o.realm, o.faction));
+          }
+          if (rem?.why !== "strike") {
+            writeStmts.push(
+              q(
+                "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'owner_off', ?, ?) " +
+                  "ON CONFLICT(realm, key) DO UPDATE SET why = 'owner_off', at = excluded.at, by_install = excluded.by_install " +
+                  "WHERE removed.why != 'strike'",
+                o.realm, o.key, nowSec, installHash,
+              ),
+            );
+            remMap.set(rKey, { realm: o.realm, key: o.key, why: "owner_off", at: nowSec, by_install: installHash });
+          }
+          continue;
+        }
         if (!prev || prev.added_by !== installHash) continue;
         writeStmts.push(
           q("DELETE FROM names WHERE realm = ? AND faction = ? AND key = ? AND added_by = ?", o.realm, o.faction, o.key, installHash),
@@ -127,10 +159,12 @@ export function createD1Store(db) {
           dailyBudget: chars.length > 0 || seen.length > 0 || off.length === 0,
           offApplied: off.length > 0,
           takenOff: [],
+          takeoffAsked: [],
         };
       }
 
       const takenOff = [];
+      const takeoffAsked = [];
       let newNamesAdded = 0;
       let newNameBudgetExceeded = false;
       let addrNewLimitExceeded = false;
@@ -138,26 +172,58 @@ export function createD1Store(db) {
         const rKey = rk(c.realm, c.key);
         const rem = remMap.get(rKey);
         if (rem) {
-          if (rem.why === "strike") continue;
-          if (rem.why === "site_final") {
-            if (takenOff.length < maxChars) {
-              takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
-            }
-            continue;
-          }
-          if (rem.why === "site" || rem.why === "site_2") {
-            if (!c.relist || rem.by_install !== installHash) {
-              if (takenOff.length < maxChars) {
-                takenOff.push({ name: c.name, realm: c.realm, faction: c.faction });
+          if (rem.why === "strike" || rem.why === "owner_off") continue;
+          if (rem.why === "site_ask") {
+            if (rem.by_install === installHash) {
+              if (ownedCount >= maxChars) continue;
+              writeStmts.push(
+                q("DELETE FROM removed WHERE realm = ? AND key = ? AND why = 'site_ask'", c.realm, c.key),
+              );
+              remMap.delete(rKey);
+              if (takeoffAsked.length < maxChars) {
+                takeoffAsked.push({ name: c.name, realm: c.realm, faction: c.faction });
               }
+            } else if (nowSec - rem.at < SITE_ASK_TTL_SEC) {
+              continue;
+            } else {
+              if (ownedCount >= maxChars) continue;
+              writeStmts.push(
+                q("DELETE FROM removed WHERE realm = ? AND key = ? AND why = 'site_ask'", c.realm, c.key),
+              );
+              remMap.delete(rKey);
+            }
+          } else if (rem.why === "site_unowned") {
+            if (rem.by_install && rem.by_install === installHash) {
+              if (ownedCount >= maxChars) continue;
+              writeStmts.push(
+                q("DELETE FROM removed WHERE realm = ? AND key = ? AND why = 'site_unowned'", c.realm, c.key),
+              );
+              remMap.delete(rKey);
+            } else if (nowSec - rem.at < SITE_UNOWNED_TTL_SEC) {
+              continue;
+            } else {
+              if (ownedCount >= maxChars) continue;
+              writeStmts.push(
+                q("DELETE FROM removed WHERE realm = ? AND key = ? AND why = 'site_unowned'", c.realm, c.key),
+              );
+              remMap.delete(rKey);
+            }
+          } else if (LEGACY_SITE_WHY.has(rem.why)) {
+            if (rem.by_install === installHash) {
+              if (!c.relist) {
+                if (takeoffAsked.length < maxChars) {
+                  takeoffAsked.push({ name: c.name, realm: c.realm, faction: c.faction });
+                }
+                continue;
+              }
+              if (ownedCount >= maxChars) continue;
+              writeStmts.push(
+                q("DELETE FROM removed WHERE realm = ? AND key = ? AND why = ?", c.realm, c.key, rem.why),
+              );
+              remMap.delete(rKey);
+            } else {
               continue;
             }
-            if (ownedCount >= maxChars) continue;
-            const nextWhy = rem.why === "site" ? "site_relisted_1" : "site_relisted_2";
-            writeStmts.push(
-              q("UPDATE removed SET why = ? WHERE realm = ? AND key = ? AND why = ?", nextWhy, c.realm, c.key, rem.why),
-            );
-            rem.why = nextWhy;
           }
         }
 
@@ -178,8 +244,8 @@ export function createD1Store(db) {
               "INSERT INTO names (realm, faction, key, name, role, last_open, place, confirmed_day, added_by) " +
                 "VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?) ON CONFLICT(realm, faction, key) DO UPDATE SET " +
                 "name = excluded.name, role = excluded.role, confirmed_day = excluded.confirmed_day, " +
-                "added_by = CASE WHEN names.confirmed_day < excluded.confirmed_day - 30 THEN excluded.added_by ELSE names.added_by END " +
-                "WHERE names.added_by = excluded.added_by OR names.confirmed_day < excluded.confirmed_day - 30",
+                `added_by = CASE WHEN names.confirmed_day < excluded.confirmed_day - ${OWNERSHIP_DAYS} THEN excluded.added_by ELSE names.added_by END ` +
+                `WHERE names.added_by = excluded.added_by OR names.confirmed_day < excluded.confirmed_day - ${OWNERSHIP_DAYS}`,
               c.realm, c.faction, c.key, c.name, c.role, today, installHash,
             ),
           );
@@ -191,7 +257,7 @@ export function createD1Store(db) {
           newNamesAdded += 1;
           dirtyLists.add(pk(c.realm, c.faction));
         } else if (prev.added_by !== installHash) {
-          if (prev.confirmed_day >= today - 30 || ownedCount >= maxChars) continue;
+          if (prev.confirmed_day >= today - OWNERSHIP_DAYS || ownedCount >= maxChars) continue;
           if (budgetNewNames + newNamesAdded >= maxDailyNewNames) {
             newNameBudgetExceeded = true;
             continue;
@@ -204,7 +270,7 @@ export function createD1Store(db) {
             q(
               "UPDATE names SET name = ?, role = ?, confirmed_day = ?, added_by = ? " +
                 "WHERE realm = ? AND faction = ? AND key = ? AND confirmed_day < ?",
-              c.name, c.role, today, installHash, c.realm, c.faction, c.key, today - 30,
+              c.name, c.role, today, installHash, c.realm, c.faction, c.key, today - OWNERSHIP_DAYS,
             ),
           );
           prev.name = c.name;
@@ -292,6 +358,7 @@ export function createD1Store(db) {
         dailyBudget: !addrNewLimitExceeded && newNameBudgetExceeded,
         offApplied: off.length > 0,
         takenOff,
+        takeoffAsked,
       };
     },
     async upsertName({ realm, faction, key, name, role, confirmedDay, addedBy, canAdd = true }) {
@@ -305,8 +372,8 @@ export function createD1Store(db) {
           "INSERT INTO names (realm, faction, key, name, role, last_open, place, confirmed_day, added_by) " +
             "VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?) ON CONFLICT(realm, faction, key) DO UPDATE SET " +
             "name = excluded.name, role = excluded.role, confirmed_day = excluded.confirmed_day, " +
-            "added_by = CASE WHEN names.confirmed_day < excluded.confirmed_day - 30 THEN excluded.added_by ELSE names.added_by END " +
-            "WHERE names.added_by = excluded.added_by OR names.confirmed_day < excluded.confirmed_day - 30",
+            `added_by = CASE WHEN names.confirmed_day < excluded.confirmed_day - ${OWNERSHIP_DAYS} THEN excluded.added_by ELSE names.added_by END ` +
+            `WHERE names.added_by = excluded.added_by OR names.confirmed_day < excluded.confirmed_day - ${OWNERSHIP_DAYS}`,
           realm, faction, key, name, role, confirmedDay, addedBy,
         ).run();
         if (res?.meta?.changes > 0) {
@@ -316,14 +383,14 @@ export function createD1Store(db) {
         return { changed: false, gained: false };
       }
       if (prev.added_by !== addedBy) {
-        if (prev.confirmed_day >= confirmedDay - 30) {
+        if (prev.confirmed_day >= confirmedDay - OWNERSHIP_DAYS) {
           return { changed: false, gained: false };
         }
         if (!canAdd) return { changed: false, gained: false };
         const res = await q(
           "UPDATE names SET name = ?, role = ?, confirmed_day = ?, added_by = ? " +
             "WHERE realm = ? AND faction = ? AND key = ? AND confirmed_day < ?",
-          name, role, confirmedDay, addedBy, realm, faction, key, confirmedDay - 30,
+          name, role, confirmedDay, addedBy, realm, faction, key, confirmedDay - OWNERSHIP_DAYS,
         ).run();
         if (res?.meta?.changes > 0) {
           await markDirty(realm, faction);
@@ -368,12 +435,22 @@ export function createD1Store(db) {
       }
       return false;
     },
-    async removeBothFactions({ realm, key, why, at, byInstall = "" }) {
-      let owner = byInstall;
-      if (!owner && why === "site") {
+    async removeBothFactions({ realm, key, why, at, today = Math.floor(at / 86400), byInstall = "" }) {
+      let activeOwner = "";
+      let staleOwner = "";
+      if (why !== "strike") {
         for (const f of ["H", "A"]) {
-          const r = await q("SELECT added_by FROM names WHERE realm = ? AND faction = ? AND key = ?", realm, f, key).first();
-          if (r?.added_by) { owner = r.added_by; break; }
+          const r = await q(
+            "SELECT added_by, confirmed_day FROM names WHERE realm = ? AND faction = ? AND key = ?",
+            realm, f, key,
+          ).first();
+          if (r?.added_by) {
+            if (r.confirmed_day >= today - OWNERSHIP_DAYS) {
+              if (!activeOwner) activeOwner = r.added_by;
+            } else if (!staleOwner) {
+              staleOwner = r.added_by;
+            }
+          }
         }
       }
       let deletedAny = false;
@@ -392,36 +469,24 @@ export function createD1Store(db) {
         ).run();
         return;
       }
-      const prev = await q("SELECT why, by_install FROM removed WHERE realm = ? AND key = ?", realm, key).first();
-      if (prev?.why === "strike") return;
-      if (!deletedAny && !prev) return;
-      if (prev?.why === "site_final") {
+      const prev = await q("SELECT why, at, by_install FROM removed WHERE realm = ? AND key = ?", realm, key).first();
+      if (prev?.why === "strike" || prev?.why === "owner_off") return;
+      if (activeOwner) {
         await q(
-          "UPDATE removed SET why = 'site_final', at = ?, by_install = '' WHERE realm = ? AND key = ?",
-          at, realm, key,
+          "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'site_ask', ?, ?) " +
+            "ON CONFLICT(realm, key) DO UPDATE SET why = 'site_ask', at = excluded.at, by_install = excluded.by_install " +
+            "WHERE removed.why NOT IN ('strike', 'owner_off')",
+          realm, key, at, activeOwner,
         ).run();
         return;
       }
-      if (!deletedAny) return;
-      if (prev?.why === "site_relisted_2") {
-        await q(
-          "UPDATE removed SET why = 'site_final', at = ?, by_install = '' WHERE realm = ? AND key = ?",
-          at, realm, key,
-        ).run();
-        return;
-      }
-      if (prev?.why === "site_relisted_1" || prev?.why === "site_relisted") {
-        await q(
-          "UPDATE removed SET why = 'site_2', at = ?, by_install = ? WHERE realm = ? AND key = ?",
-          at, prev.by_install || owner || "", realm, key,
-        ).run();
-        return;
-      }
+      if (!deletedAny && prev?.why === "site_ask" && at - prev.at < SITE_ASK_TTL_SEC) return;
+      const unownedOwner = staleOwner || byInstall || (prev?.why === "site_ask" ? prev.by_install : "") || "";
       await q(
-        "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'site', ?, ?) " +
-          "ON CONFLICT(realm, key) DO UPDATE SET why = 'site', at = excluded.at, by_install = COALESCE(NULLIF(excluded.by_install, ''), removed.by_install) " +
-          "WHERE removed.why != 'strike'",
-        realm, key, at, owner,
+        "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'site_unowned', ?, ?) " +
+          "ON CONFLICT(realm, key) DO UPDATE SET why = 'site_unowned', at = excluded.at, by_install = excluded.by_install " +
+          "WHERE removed.why NOT IN ('strike', 'owner_off')",
+        realm, key, at, unownedOwner,
       ).run();
     },
     async clearRemoved({ realm, key }) {
