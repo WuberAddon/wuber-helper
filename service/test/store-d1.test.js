@@ -298,7 +298,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
     maxDailyWrites: 50000,
   });
   assert.equal(r1.rateLimited, false);
-  assert.equal(batchCalls, 2);
+  assert.equal(batchCalls, 3);
   assert.ok(stmtExecs < 50, `expected < 50 D1 invocations, got ${stmtExecs}`);
   assert.equal(lists.get("EU-PvE\0H").ver, 1);
 
@@ -319,7 +319,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
     maxDailyWrites: 50000,
   });
   assert.equal(r2.rateLimited, false);
-  assert.equal(batchCalls, 2);
+  assert.equal(batchCalls, 3);
   assert.ok(stmtExecs < 50, `expected < 50 D1 invocations, got ${stmtExecs}`);
   assert.equal(names.get("EU-PvE\0H\0driver aname").last_open, 1765000199);
 
@@ -336,7 +336,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
     maxChars: 50,
     maxDailyWrites: 50000,
   });
-  assert.equal(batchCalls, 2);
+  assert.equal(batchCalls, 3);
   assert.equal(lists.get("EU-PvE\0H").ver, verBefore);
 });
 

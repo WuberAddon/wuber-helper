@@ -8,7 +8,7 @@ import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(path, body, headers = {}) {
   return new Request(`https://helper.wuber.io${path}`, {
@@ -72,7 +72,7 @@ for (const [label, makeStore] of [
 
     // Website removal hides the name and records site_ask for the active owner
     const rTakeoff = await handler(
-      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
     );
     assert.equal(rTakeoff.status, 200);
     assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), false);
@@ -126,7 +126,7 @@ for (const [label, makeStore] of [
         post(
           "/v1/takeoff",
           { name: "Mia Farwalker", realm: "EU-PvE" },
-          { origin: "https://wuber.io", "cf-connecting-ip": `198.51.100.${i}` },
+          { origin: "https://wuber.io", "sec-fetch-site": "same-site", "cf-connecting-ip": `198.51.100.${i}` },
         ),
       );
       assert.equal(rTakeoff.status, 200);
@@ -248,7 +248,7 @@ for (const [label, makeStore] of [
 
     // Website removal must not downgrade owner_off
     await handler(
-      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
     );
     assert.equal((await store.isRemoved("EU-PvE", "mia farwalker"))?.why, "owner_off");
 
@@ -278,7 +278,7 @@ for (const [label, makeStore] of [
       post(
         "/v1/strike",
         { name: "Mia Farwalker", realm: "EU-PvE", undo: true },
-        { authorization: "Bearer secret-admin" },
+        { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
       ),
     );
     assert.equal(rUndo.status, 200);
@@ -292,7 +292,7 @@ for (const [label, makeStore] of [
 
     // Case A: completely unlisted name taken off via /v1/takeoff -> site_unowned blocks for 30 days
     await handler(
-      post("/v1/takeoff", { name: "Unlisted Char", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+      post("/v1/takeoff", { name: "Unlisted Char", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
     );
     assert.equal((await store.isRemoved("EU-PvE", "unlisted char"))?.why, "site_unowned");
 
@@ -315,7 +315,7 @@ for (const [label, makeStore] of [
     );
     nowSec += 8 * 86400;
     await handler(
-      post("/v1/takeoff", { name: "Stale Owner", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+      post("/v1/takeoff", { name: "Stale Owner", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
     );
     assert.equal(await store.hasName("EU-PvE", "H", "stale owner"), false);
     assert.equal((await store.isRemoved("EU-PvE", "stale owner"))?.why, "site_unowned");
@@ -379,7 +379,7 @@ test("[D1] 6. admin strike unchanged and legacy removed rows stay off until orig
     post(
       "/v1/strike",
       { name: "Anchor Name", realm: "EU-PvE", undo: false },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(rStrike.status, 200);
@@ -397,7 +397,7 @@ test("[D1] 6. admin strike unchanged and legacy removed rows stay off until orig
     post(
       "/v1/strike",
       { name: "Anchor Name", realm: "EU-PvE", undo: true },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(await store.isRemoved("EU-PvE", "anchor name"), null);

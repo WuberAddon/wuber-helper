@@ -6,12 +6,17 @@ import {
   MAX_DAILY_NEW_NAMES,
   MAX_DAILY_WRITES,
   MAX_FEEDBACK_PER_HOUR,
+  MAX_FORGET_PER_HOUR,
   MAX_NEW_NAMES_PER_ADDR_DAY,
   MAX_SEEN_PER_DAY,
   MAX_SEEN_PER_SEND,
   MAX_SENDS_PER_ADDR_HOUR,
   MAX_SENDS_PER_DAY,
+  MAX_STRIKE_FAILS_PER_HOUR,
+  MAX_TAKEOFF_PER_ADDR_DAY,
   MAX_TAKEOFF_PER_HOUR,
+  MIN_ADMIN_TOKEN_LEN,
+  TAKEOFF_RELIST_COOLDOWN_SEC,
   checkCharEntry,
   checkFeedback,
   checkInstall,
@@ -38,11 +43,20 @@ async function sha256Hex(salt, value) {
   return out;
 }
 
-function constantTimeEqual(a, b) {
-  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+async function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const [da, db] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  const ba = new Uint8Array(da);
+  const bb = new Uint8Array(db);
+  if (typeof crypto.subtle.timingSafeEqual === "function") {
+    return crypto.subtle.timingSafeEqual(ba, bb);
+  }
   let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < ba.length; i++) {
+    diff |= ba[i] ^ bb[i];
   }
   return diff === 0;
 }
@@ -62,7 +76,7 @@ async function forwardFeedback(fetcher, webhook, { ver, text }) {
     const res = await fetcher(webhook, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content: `Feedback (Wuber ${ver})\n${text}`, allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ content: `Feedback (Wuber ${ver})\n${text}`, allowed_mentions: { parse: [] }, flags: 4 }),
       signal: AbortSignal.timeout(10000),
     });
     if (res.ok) return true;
@@ -190,6 +204,8 @@ export function createHandler({
   takeoffCounters = new Map(),
   sendCounters = new Map(),
   feedbackCounters = new Map(),
+  forgetCounters = new Map(),
+  strikeCounters = new Map(),
   fetcher = (url, init) => fetch(url, init),
   maxDailyWrites = MAX_DAILY_WRITES,
   maxDailyNewNames = MAX_DAILY_NEW_NAMES,
@@ -223,6 +239,7 @@ export function createHandler({
     }
 
     if (path === "/v1/helper/latest" && method === "GET") {
+      if (url.search !== "") return jsonResponse(404, { ok: false, why: "not_found" });
       const info = latestHelper(env);
       if (!info) return jsonResponse(404, { ok: false, why: "not_found" });
       return jsonResponse(200, info, { "cache-control": "public, max-age=300" });
@@ -241,7 +258,7 @@ export function createHandler({
         return jsonResponse(403, { ok: false, why: "bad_content_type" });
       }
       const secFetchSite = request.headers.get("sec-fetch-site");
-      if (secFetchSite !== null && secFetchSite !== "same-site") {
+      if (secFetchSite !== "same-site") {
         return jsonResponse(403, { ok: false, why: "bad_fetch_site" });
       }
       const cors = takeoffCorsHeaders();
@@ -254,21 +271,43 @@ export function createHandler({
       if (!checkWindowLimit(takeoffCounters, addrHash, Math.floor(nowSec / 3600), MAX_TAKEOFF_PER_HOUR, maxCounterEntries)) {
         return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
       }
+      const dailyOk = await store.checkTakeoffDaily(addrHash, utcDay(nowSec), MAX_TAKEOFF_PER_ADDR_DAY);
+      if (!dailyOk) {
+        return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
+      }
       const parsed = await readJsonBody(request);
       if (parsed.error) return jsonResponse(parsed.error, { ok: false, why: parsed.why }, cors);
       const name = checkName(parsed.data.name);
       const realm = checkRealm(parsed.data.realm);
       if (!name || !realm) return jsonResponse(400, { ok: false, why: "bad_body" }, cors);
-      await store.removeBothFactions({ realm, key: nameKey(name), why: "site", at: nowSec, today: utcDay(nowSec) });
+      const remRes = await store.removeBothFactions({
+        realm,
+        key: nameKey(name),
+        why: "site",
+        at: nowSec,
+        today: utcDay(nowSec),
+        relistCooldownSec: TAKEOFF_RELIST_COOLDOWN_SEC,
+      });
+      if (remRes?.cooldown) {
+        return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
+      }
       await listsChanged(ctx);
       return jsonResponse(200, { ok: true }, cors);
     }
 
     if (path === "/v1/strike") {
+      const hour = Math.floor(nowSec / 3600);
+      const addrHash = await sha256Hex(salt || "strike", normalizeAddressKey(request.headers.get("cf-connecting-ip")));
+      const failRec = strikeCounters.get(addrHash);
+      if (failRec && failRec.hour === hour && failRec.count >= MAX_STRIKE_FAILS_PER_HOUR) {
+        return jsonResponse(429, { ok: false, why: "rate_limit" });
+      }
       const token = env.ADMIN_TOKEN;
       const auth = request.headers.get("authorization") || "";
       const provided = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-      if (!token || !constantTimeEqual(provided, token)) {
+      const validToken = typeof token === "string" && token.length >= MIN_ADMIN_TOKEN_LEN;
+      if (!validToken || !(await constantTimeEqual(provided, token))) {
+        checkWindowLimit(strikeCounters, addrHash, hour, MAX_STRIKE_FAILS_PER_HOUR, maxCounterEntries);
         return jsonResponse(401, { ok: false, why: "unauthorized" });
       }
       const parsed = await readJsonBody(request);
@@ -290,19 +329,31 @@ export function createHandler({
 
     if (path === "/v1/forget") {
       if (!salt) return jsonResponse(503, { ok: false, why: "not_configured" });
+      const addrHash = await sha256Hex(salt, normalizeAddressKey(request.headers.get("cf-connecting-ip")));
+      if (env.FORGET_LIMITER?.limit) {
+        const res = await env.FORGET_LIMITER.limit({ key: addrHash });
+        if (!res.success) return jsonResponse(429, { ok: false, why: "rate_limit" });
+      }
+      if (!checkWindowLimit(forgetCounters, addrHash, Math.floor(nowSec / 3600), MAX_FORGET_PER_HOUR, maxCounterEntries)) {
+        return jsonResponse(429, { ok: false, why: "rate_limit" });
+      }
       const parsed = await readJsonBody(request);
       if (parsed.error) return jsonResponse(parsed.error, { ok: false, why: parsed.why });
       const install = parsed.data.v === 1 ? checkInstall(parsed.data.install) : null;
       if (!install) return jsonResponse(400, { ok: false, why: "bad_body" });
       const installHash = await sha256Hex(salt, install);
-      await store.forgetInstall(installHash);
-      await listsChanged(ctx);
+      const deleted = await store.forgetInstall(installHash);
+      if (deleted > 0) await listsChanged(ctx);
       return jsonResponse(200, { ok: true });
     }
 
     if (path === "/v1/feedback") {
       if (!salt || !env.FEEDBACK_WEBHOOK) return jsonResponse(503, { ok: false, why: "not_configured" });
       const addrHash = await sha256Hex(salt, normalizeAddressKey(request.headers.get("cf-connecting-ip")));
+      if (env.FEEDBACK_LIMITER?.limit) {
+        const res = await env.FEEDBACK_LIMITER.limit({ key: addrHash });
+        if (!res.success) return jsonResponse(429, { ok: false, why: "rate_limit" });
+      }
       if (!checkWindowLimit(feedbackCounters, addrHash, Math.floor(nowSec / 3600), MAX_FEEDBACK_PER_HOUR, maxCounterEntries)) {
         return jsonResponse(429, { ok: false, why: "rate_limit" });
       }
@@ -340,13 +391,13 @@ export function createHandler({
       const installHash = await sha256Hex(salt, install);
       const today = utcDay(nowSec);
       const offEntries = [];
-      for (const raw of off) {
-        const o = checkOffEntry(raw);
+      for (let i = 0; i < off.length && offEntries.length < MAX_CHARS_PER_INSTALL; i++) {
+        const o = checkOffEntry(off[i]);
         if (o) offEntries.push(o);
       }
       const charEntries = [];
-      for (const raw of chars) {
-        const c = checkCharEntry(raw);
+      for (let i = 0; i < chars.length && charEntries.length < MAX_CHARS_PER_INSTALL; i++) {
+        const c = checkCharEntry(chars[i]);
         if (c) charEntries.push(c);
       }
       const seenEntries = [];
@@ -359,15 +410,24 @@ export function createHandler({
       const minVersion = parseVersion(env.HELPER_MIN_VERSION);
       // Too old: the upload is answered as fine, so the app does not retry, but nothing new is stored.
       const dropped = minVersion !== null && (version === null || isOlder(version, minVersion));
-      try {
-        await store.countVersion({ day: today, version: version ?? "none", dropped });
-      } catch {
-        console.error("version count failed");
-      }
       const info = latestHelper(env);
       const update = info && (version === null || isOlder(version, info.latest)) ? { update: info } : {};
       // Taking a name off always works, whatever the version.
-      if (dropped && offEntries.length === 0) return jsonResponse(200, { ok: true, ...update });
+      if (dropped && offEntries.length === 0) {
+        const [counts, budget] = await Promise.all([
+          store.countToday(installHash, today),
+          store.countToday("__daily_budget__", today),
+        ]);
+        if (counts.sends < MAX_SENDS_PER_DAY && budget.sends < maxDailyWrites) {
+          try {
+            await store.countVersion({ day: today, version: version ?? "none", dropped });
+            await store.recordBudgetWrites(today, 1);
+          } catch {
+            console.error("version count failed");
+          }
+        }
+        return jsonResponse(200, { ok: true, ...update });
+      }
 
       const res = await store.applySend({
         installHash,
@@ -384,12 +444,21 @@ export function createHandler({
         maxSendsPerDay: MAX_SENDS_PER_DAY,
         maxSeenPerDay: MAX_SEEN_PER_DAY,
       });
+      let auxWrites = 0;
+      if (!res.rateLimited && !res.dailyBudget) {
+        try {
+          await store.countVersion({ day: today, version: version ?? "none", dropped });
+          auxWrites += 1;
+        } catch {
+          console.error("version count failed");
+        }
+      }
       // Which channel names work, per world. Never worth failing the send for.
       if (!dropped && !res.rateLimited && !res.dailyBudget && Array.isArray(d.channels)) {
         const entries = d.channels.slice(0, MAX_CHANNEL_ENTRIES).map(checkChannelEntry).filter(Boolean);
         if (entries.length > 0) {
           try {
-            await store.saveChannels({ installHash, entries, at: nowSec });
+            auxWrites += (await store.saveChannels({ installHash, entries, at: nowSec })) || 0;
           } catch {
             console.error("channel report not saved");
           }
@@ -400,10 +469,17 @@ export function createHandler({
         const entries = checkServerEntries(d.servers);
         if (entries.length > 0) {
           try {
-            await store.saveServers({ installHash, entries, at: nowSec });
+            auxWrites += (await store.saveServers({ installHash, entries, at: nowSec })) || 0;
           } catch {
             console.error("server claims not saved");
           }
+        }
+      }
+      if (auxWrites > 0) {
+        try {
+          await store.recordBudgetWrites(today, auxWrites);
+        } catch {
+          console.error("budget update failed");
         }
       }
       await listsChanged(ctx);

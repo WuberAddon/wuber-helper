@@ -33,7 +33,7 @@ test("forwards the words and version only, and nothing can ping", async () => {
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { ok: true });
   assert.deepEqual(posted, [
-    { url: ENV.FEEDBACK_WEBHOOK, body: { content: "Feedback (Wuber 2.6.4)\n@everyone hello", allowed_mentions: { parse: [] } } },
+    { url: ENV.FEEDBACK_WEBHOOK, body: { content: "Feedback (Wuber 2.6.4)\n@everyone hello", allowed_mentions: { parse: [] }, flags: 4 } },
   ]);
 });
 

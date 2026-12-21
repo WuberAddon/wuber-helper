@@ -267,7 +267,14 @@ export function createListHandler({ listStore }) {
         headers: NOT_FOUND_HEADERS,
       });
     }
-    const parsed = parseListPath(new URL(request.url).pathname);
+    const url = new URL(request.url);
+    if (url.search !== "") {
+      return new Response(JSON.stringify({ ok: false, why: "not_found" }), {
+        status: 404,
+        headers: NOT_FOUND_HEADERS,
+      });
+    }
+    const parsed = parseListPath(url.pathname);
     if (!parsed) {
       return new Response(JSON.stringify({ ok: false, why: "not_found" }), {
         status: 404,

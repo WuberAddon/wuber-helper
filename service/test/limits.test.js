@@ -4,7 +4,7 @@ import { createHandler } from "../src/routes.js";
 import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function makeChars(count, prefix = "Alpha") {
   const out = [];
@@ -62,7 +62,7 @@ test("enforces 50 chars per install, 200 seen per send, 60 sends per day, and 16
   assert.equal(res61.status, 429);
 });
 
-test("takeoff rate limits 20 per hour per hashed address and never stores raw IP or install id", async () => {
+test("takeoff rate limits 5 per hour per hashed address and never stores raw IP or install id", async () => {
   const store = createFakeStore();
   let nowSec = 1765091400;
   const handler = createHandler({ store, env: ENV, now: () => nowSec });
@@ -76,21 +76,21 @@ test("takeoff rate limits 20 per hour per hashed address and never stores raw IP
     }, { "cf-connecting-ip": ip }),
   );
 
-  for (let i = 1; i <= 20; i++) {
+  for (let i = 1; i <= 5; i++) {
     const r = await handler(
-      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": ip }),
+      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site", "cf-connecting-ip": ip }),
     );
     assert.equal(r.status, 200);
   }
-  const r21 = await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": ip }),
+  const r6 = await handler(
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site", "cf-connecting-ip": ip }),
   );
-  assert.equal(r21.status, 429);
+  assert.equal(r6.status, 429);
 
   // Resets in next hour
   nowSec += 3600;
   const rNextHour = await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "cf-connecting-ip": ip }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site", "cf-connecting-ip": ip }),
   );
   assert.equal(rNextHour.status, 200);
 
@@ -156,7 +156,7 @@ test("missing or short INSTALL_SALT returns 503 not_configured and writes nothin
     assert.deepEqual(await rForget.json(), { ok: false, why: "not_configured" });
 
     const rTakeoff = await handler(
-      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+      post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
     );
     assert.equal(rTakeoff.status, 503);
     assert.deepEqual(await rTakeoff.json(), { ok: false, why: "not_configured" });
@@ -180,7 +180,7 @@ test("missing or short INSTALL_SALT returns 503 not_configured and writes nothin
     200,
   );
   assert.equal(
-    (await handlerOk(post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }))).status,
+    (await handlerOk(post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }))).status,
     200,
   );
   assert.equal((await handlerOk(post("/v1/forget", { v: 1, install: INSTALL_A }))).status, 200);

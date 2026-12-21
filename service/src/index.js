@@ -6,6 +6,8 @@ import { createD1Store } from "./store-d1.js";
 const takeoffCounters = new Map();
 const sendCounters = new Map();
 const feedbackCounters = new Map();
+const forgetCounters = new Map();
+const strikeCounters = new Map();
 const pendingRebuilds = new Map();
 
 export default {
@@ -20,7 +22,16 @@ export default {
     }
     const store = createD1Store(env.DB);
     const onListsChanged = createListRebuilder({ listStore: createD1ListStore(env.DB), pending: pendingRebuilds });
-    const handler = createHandler({ store, env, takeoffCounters, sendCounters, feedbackCounters, onListsChanged });
+    const handler = createHandler({
+      store,
+      env,
+      takeoffCounters,
+      sendCounters,
+      feedbackCounters,
+      forgetCounters,
+      strikeCounters,
+      onListsChanged,
+    });
     return handler(request, ctx);
   },
   async scheduled(_controller, env) {

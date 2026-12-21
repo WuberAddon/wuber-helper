@@ -8,7 +8,7 @@ import { createD1Store } from "../src/store-d1.js";
 import { createD1ListStore, createListRebuilder, runScheduled } from "../src/lists.js";
 import { createServersHandler, aggregateServers, checkServerEntries, SERVER_KEEP_SEC } from "../src/servers.js";
 
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 const BASE = "https://helper.wuber.io";
 const id = (n) => String(n).padStart(32, "0");
 
@@ -59,7 +59,12 @@ function setup() {
   const serversHandler = createServersHandler({ listStore, now: () => clock.sec });
   const post = (path, body) =>
     handler(new Request(`${BASE}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
-  const send = (n, servers, extra = {}) => post("/v1/send", { v: 1, install: id(n), chars: [], off: [], seen: [], ...(servers === undefined ? {} : { servers }), ...extra });
+  const charFor = (n) => {
+    const a = String.fromCharCode(65 + Math.floor(n / 26));
+    const b = String.fromCharCode(65 + (n % 26));
+    return { name: `Server ${a}${b}name`, realm: "EU-PvE", faction: "H", role: "r" };
+  };
+  const send = (n, servers, extra = {}) => post("/v1/send", { v: 1, install: id(n), chars: [charFor(n)], off: [], seen: [], ...(servers === undefined ? {} : { servers }), ...extra });
   const get = async () => {
     const res = await serversHandler(new Request(`${BASE}/v1/servers`));
     return { res, body: await res.json() };
@@ -177,6 +182,7 @@ test("the table lists ids ascending and ignores anything under the bar", () => {
 
 test("the fake store takes and forgets claims too", async () => {
   const store = createFakeStore();
+  await store.upsertName({ realm: "EU-PvE", faction: "H", key: "mia farwalker", name: "Mia Farwalker", role: "d", confirmedDay: 20430, addedBy: "a" });
   await store.saveServers({ installHash: "a", entries: claim(1, "EU-PvE"), at: 1 });
   await store.saveServers({ installHash: "a", entries: claim(1, "EU-PvE"), at: 2 });
   assert.deepEqual(store.getServerTally(), [{ server_id: 1, realm: "EU-PvE", n: 1 }]);
