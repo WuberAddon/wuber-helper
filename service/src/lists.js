@@ -6,7 +6,9 @@ export const MAX_LIST_ENTRIES = 2000;
 export const LIST_CACHE_CONTROL = "public, max-age=5";
 /** How long Cloudflare's cache in front of the Worker answers for a list without running it (wrangler.toml [cache]). */
 export const LIST_EDGE_CACHE_CONTROL = "public, max-age=60";
-const NOT_FOUND_HEADERS = { "content-type": "application/json", "cache-control": "no-store" };
+// The lists are public; any page (wuber.io's "Wuber is growing" card) may read them.
+export const LIST_CORS_HEADERS = { "access-control-allow-origin": "*" };
+const NOT_FOUND_HEADERS = { "content-type": "application/json", "cache-control": "no-store", ...LIST_CORS_HEADERS };
 /** A list that was built less than this long ago waits before it is built again. */
 export const REBUILD_GAP_MS = 5000;
 /** Keeps one request well inside D1's per-request query limit; the cron picks up the rest. */
@@ -275,7 +277,7 @@ export function createListHandler({ listStore }) {
     const row = await listStore.getList(parsed.realm, parsed.faction);
     const body = row?.body || buildListPayload(parsed.realm, parsed.faction, [], 0);
     const etag = await listEtag(body);
-    const headers = { "cache-control": LIST_CACHE_CONTROL, "cloudflare-cdn-cache-control": LIST_EDGE_CACHE_CONTROL, etag };
+    const headers = { "cache-control": LIST_CACHE_CONTROL, "cloudflare-cdn-cache-control": LIST_EDGE_CACHE_CONTROL, etag, ...LIST_CORS_HEADERS };
     if (etagMatches(request.headers.get("if-none-match"), etag)) {
       return new Response(null, { status: 304, headers });
     }
