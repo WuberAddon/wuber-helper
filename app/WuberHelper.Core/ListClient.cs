@@ -41,13 +41,15 @@ public sealed class ListClient : IDisposable
         {
             using HttpResponseMessage res = await _http.GetAsync($"{_endpoints.Service.TrimEnd('/')}/v1/helper/latest", ct);
             if (!res.IsSuccessStatusCode) return null;
-            using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+            string? body = await HelperSettings.ReadBodyAsync(res.Content, HelperSettings.MaxApiResponseBytes, ct);
+            if (body is null) return null;
+            using JsonDocument doc = JsonDocument.Parse(body);
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
             if (!root.TryGetProperty("latest", out JsonElement lEl) || lEl.ValueKind != JsonValueKind.String) return null;
             if (!root.TryGetProperty("url", out JsonElement uEl) || uEl.ValueKind != JsonValueKind.String) return null;
             string latest = lEl.GetString()!, url = uEl.GetString()!;
-            return Regex.IsMatch(latest, @"^[0-9]{1,3}(\.[0-9]{1,3}){2}$") && HelperSettings.IsAllowedWuberUrl(url) ? new HelperRelease(latest, url) : null;
+            return Regex.IsMatch(latest, @"\A[0-9]{1,3}(\.[0-9]{1,3}){2}\z") && HelperSettings.IsAllowedWuberUrl(url) ? new HelperRelease(latest, url) : null;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException) { return null; }
     }
@@ -126,7 +128,8 @@ public sealed class ListClient : IDisposable
         {
             using HttpResponseMessage res = await _http.GetAsync($"{_endpoints.Service.TrimEnd('/')}/v1/servers", ct);
             if (!res.IsSuccessStatusCode) return null;
-            return ParseServers(await res.Content.ReadAsStringAsync(ct));
+            string? body = await HelperSettings.ReadBodyAsync(res.Content, HelperSettings.MaxApiResponseBytes, ct);
+            return body is null ? null : ParseServers(body);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return null; }
     }
@@ -162,7 +165,12 @@ public sealed class ListClient : IDisposable
             if (etag is not null) req.Headers.TryAddWithoutValidation("If-None-Match", etag);
             using HttpResponseMessage res = await _http.SendAsync(req, ct);
             int code = (int)res.StatusCode;
-            RealmList? list = res.IsSuccessStatusCode ? ParseAndValidateList(await res.Content.ReadAsStringAsync(ct), realm, faction) : null;
+            RealmList? list = null;
+            if (res.IsSuccessStatusCode)
+            {
+                string? body = await HelperSettings.ReadBodyAsync(res.Content, HelperSettings.MaxListResponseBytes, ct);
+                if (body is not null) list = ParseAndValidateList(body, realm, faction);
+            }
             return new ListFetchResult(code, list, list is null ? null : res.Headers.ETag?.ToString());
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ListFetchResult(0, null); }
@@ -190,9 +198,11 @@ public sealed class ListClient : IDisposable
             string? why = null;
             bool offApplied = false;
             List<TakenOffEntry> takenOff = new();
+            string? body = await HelperSettings.ReadBodyAsync(res.Content, HelperSettings.MaxApiResponseBytes, ct);
+            if (body is null) return new ApiResponse(false, (int)res.StatusCode, null, "Response too large");
             try
             {
-                using JsonDocument doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
+                using JsonDocument doc = JsonDocument.Parse(body);
                 if (doc.RootElement.TryGetProperty("ok", out JsonElement okEl) && okEl.ValueKind is JsonValueKind.True or JsonValueKind.False) ok = ok && okEl.GetBoolean();
                 if (doc.RootElement.TryGetProperty("why", out JsonElement whyEl) && whyEl.ValueKind == JsonValueKind.String) why = whyEl.GetString();
                 if (doc.RootElement.TryGetProperty("off_applied", out JsonElement oaEl) && oaEl.ValueKind == JsonValueKind.True) offApplied = true;

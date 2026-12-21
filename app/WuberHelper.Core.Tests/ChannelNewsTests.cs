@@ -20,7 +20,7 @@ public class ChannelNewsTests
     {
         string path = Path.Combine(Path.GetTempPath(), "wh-chan-" + Guid.NewGuid().ToString("N") + ".lua");
         File.WriteAllText(path, lua, Encoding.UTF8);
-        SavedFileReadResult res = SavedFileReader.ReadFile(path, "acc");
+        SavedFileReadResult res = SavedFileReader.ReadFile(path);
         Assert.True(res.Success, res.Error);
         return res.Snapshot!;
     }
