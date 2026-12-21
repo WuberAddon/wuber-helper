@@ -5,7 +5,7 @@ import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(path, body, headers = {}) {
   return new Request(`https://helper.wuber.io${path}`, {
@@ -64,7 +64,7 @@ test("takeoff checks origin, deletes both factions, and blocks other installs on
   assert.equal(badOrigin.headers.get("access-control-allow-origin"), null);
 
   const okTakeoff = await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
   );
   assert.equal(okTakeoff.status, 200);
   assert.equal(okTakeoff.headers.get("access-control-allow-origin"), "https://wuber.io");
@@ -148,7 +148,7 @@ test("strike requires token, blocks all installs, and undo lifts it", async () =
     post(
       "/v1/strike",
       { name: "Mia Farwalker", realm: "EU-PvE", undo: false },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(strikeRes.status, 200);
@@ -156,7 +156,7 @@ test("strike requires token, blocks all installs, and undo lifts it", async () =
 
   // Takeoff must not downgrade strike to site
   await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
   );
 
   // Even the original install with relist:true cannot re-list a struck name, and strike is NOT reported in taken_off
@@ -175,7 +175,7 @@ test("strike requires token, blocks all installs, and undo lifts it", async () =
     post(
       "/v1/strike",
       { name: "Mia Farwalker", realm: "EU-PvE", undo: true },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(undoRes.status, 200);

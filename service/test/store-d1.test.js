@@ -298,7 +298,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
     maxDailyWrites: 50000,
   });
   assert.equal(r1.rateLimited, false);
-  assert.equal(batchCalls, 2);
+  assert.equal(batchCalls, 3);
   assert.ok(stmtExecs < 50, `expected < 50 D1 invocations, got ${stmtExecs}`);
   assert.equal(lists.get("EU-PvE\0H").ver, 1);
 
@@ -319,7 +319,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
     maxDailyWrites: 50000,
   });
   assert.equal(r2.rateLimited, false);
-  assert.equal(batchCalls, 2);
+  assert.equal(batchCalls, 3);
   assert.ok(stmtExecs < 50, `expected < 50 D1 invocations, got ${stmtExecs}`);
   assert.equal(names.get("EU-PvE\0H\0driver aname").last_open, 1765000199);
 
@@ -336,7 +336,7 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
     maxChars: 50,
     maxDailyWrites: 50000,
   });
-  assert.equal(batchCalls, 2);
+  assert.equal(batchCalls, 3);
   assert.equal(lists.get("EU-PvE\0H").ver, verBefore);
 });
 
@@ -355,24 +355,26 @@ test("D1 removeBothFactions allows 2 relists and locks site_final on 3rd takeoff
   await store.applySend({
     installHash: "h1",
     today: 20430,
+    at: 200,
     off: [],
     chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
     seen: [],
   });
   assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
-  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 200 });
+  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 100200 });
   assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_2");
 
   // 2nd relist -> 3rd takeoff -> site_final
   await store.applySend({
     installHash: "h1",
-    today: 20430,
+    today: 20431,
+    at: 100300,
     off: [],
     chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", key: "mia farwalker", role: "d", relist: true }],
     seen: [],
   });
   assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
-  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 300 });
+  await store.removeBothFactions({ realm: "EU-PvE", key: "mia farwalker", why: "site", at: 200300 });
   assert.equal((await store.isRemoved("EU-PvE", "mia farwalker")).why, "site_final");
 
   // 4th attempt (3rd relist) refused and reported in takenOff

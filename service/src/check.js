@@ -22,10 +22,15 @@ export const MAX_NEW_NAMES_PER_ADDR_DAY = 100;
 export const MAX_COUNTER_ENTRIES = 5000;
 export const MAX_SEEN_PER_DAY = 1000;
 export const MAX_SEEN_PER_SEND = 200;
-export const MAX_SEEN_FUTURE_SKEW_SEC = 600;
+export const MAX_SEEN_FUTURE_SKEW_SEC = 60;
 export const SEEN_WINDOW_SEC = 30 * 86400;
 export const MAX_SEEN_PLACE = 100000;
-export const MAX_TAKEOFF_PER_HOUR = 20;
+export const MAX_TAKEOFF_PER_HOUR = 5;
+export const MAX_TAKEOFF_PER_ADDR_DAY = 10;
+export const TAKEOFF_RELIST_COOLDOWN_SEC = 86400;
+export const MAX_FORGET_PER_HOUR = 10;
+export const MAX_STRIKE_FAILS_PER_HOUR = 10;
+export const MIN_ADMIN_TOKEN_LEN = 24;
 export const MAX_FEEDBACK_PER_HOUR = 5;
 export const MAX_FEEDBACK_CHARS = 500;
 export const ALLOWED_TAKEOFF_ORIGIN = "https://wuber.io";
@@ -48,7 +53,7 @@ export function checkFeedback(d) {
   if (!Number.isInteger(d.at) || d.at < 0) return null;
   if (typeof d.ver !== "string" || !FEEDBACK_VER_RE.test(d.ver)) return null;
   if (typeof d.text !== "string") return null;
-  const clean = d.text.replace(/[\r\n\t]+/g, " ").replace(/\p{Cc}/gu, "").trim();
+  const clean = d.text.replace(/[\r\n\t]+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
   const text = Array.from(clean).slice(0, MAX_FEEDBACK_CHARS).join("");
   return text ? { ver: d.ver, text } : null;
 }

@@ -1,3 +1,4 @@
+import { TAKEOFF_RELIST_COOLDOWN_SEC } from "./check.js";
 import { assertStore } from "./store.js";
 
 const nk = (r, f, k) => `${r}\0${f}\0${k}`;
@@ -29,6 +30,7 @@ export function createFakeStore() {
       installHash,
       addrHash = "",
       today,
+      at,
       off,
       chars,
       seen,
@@ -89,6 +91,7 @@ export function createFakeStore() {
             }
             if (ownedCount >= maxChars) continue;
             rem.why = rem.why === "site" ? "site_relisted_1" : "site_relisted_2";
+            if (typeof at === "number") rem.at = at;
             rowsWritten += 1;
             writes.push({ op: "relistRemoved", realm: c.realm, key: c.key });
           }
@@ -134,7 +137,10 @@ export function createFakeStore() {
         if (!prev || s.at >= prev.at) dedupedSeen.set(k, s);
       }
       for (const s of dedupedSeen.values()) {
-        const updated = await this.markSeen({ realm: s.realm, faction: s.faction, key: s.key, at: s.at, place: s.place });
+        const existing = names.get(nk(s.realm, s.faction, s.key));
+        if (!existing || existing.role !== "d") continue;
+        const nextPlace = existing.added_by === installHash ? s.place : existing.place;
+        const updated = await this.markSeen({ realm: s.realm, faction: s.faction, key: s.key, at: s.at, place: nextPlace });
         if (updated) {
           rowsWritten += 1;
           dirtySeen.add(pk(s.realm, s.faction));
@@ -230,8 +236,18 @@ export function createFakeStore() {
       markDirty(realm, faction);
       return true;
     },
-    async removeBothFactions({ realm, key, why, at, byInstall = "" }) {
+    async removeBothFactions({ realm, key, why, at, byInstall = "", relistCooldownSec = TAKEOFF_RELIST_COOLDOWN_SEC }) {
       const prev = removed.get(rk(realm, key));
+      if (why === "site") {
+        if (prev?.why === "strike") return { ok: true, deleted: false };
+        if (
+          (prev?.why === "site_relisted_1" || prev?.why === "site_relisted_2" || prev?.why === "site_relisted") &&
+          relistCooldownSec > 0 &&
+          at - prev.at < relistCooldownSec
+        ) {
+          return { ok: false, cooldown: true };
+        }
+      }
       let owner = byInstall;
       let deletedAny = false;
       for (const faction of ["H", "A"]) {
@@ -248,32 +264,32 @@ export function createFakeStore() {
         const rec = { realm, key, why: "strike", at, by_install: "" };
         removed.set(rk(realm, key), rec);
         writes.push({ op: "removeBothFactions", ...rec });
-        return;
+        return { ok: true, deleted: deletedAny };
       }
-      if (prev?.why === "strike") return;
-      if (!deletedAny && !prev) return;
+      if (!deletedAny && !prev) return { ok: true, deleted: false };
       if (prev?.why === "site_final") {
         const rec = { realm, key, why: "site_final", at, by_install: "" };
         removed.set(rk(realm, key), rec);
         writes.push({ op: "removeBothFactions", ...rec });
-        return;
+        return { ok: true, deleted: deletedAny };
       }
-      if (!deletedAny) return;
+      if (!deletedAny) return { ok: true, deleted: false };
       if (prev?.why === "site_relisted_2") {
         const rec = { realm, key, why: "site_final", at, by_install: "" };
         removed.set(rk(realm, key), rec);
         writes.push({ op: "removeBothFactions", ...rec });
-        return;
+        return { ok: true, deleted: deletedAny };
       }
       if (prev?.why === "site_relisted_1" || prev?.why === "site_relisted") {
         const rec = { realm, key, why: "site_2", at, by_install: prev.by_install || owner || "" };
         removed.set(rk(realm, key), rec);
         writes.push({ op: "removeBothFactions", ...rec });
-        return;
+        return { ok: true, deleted: deletedAny };
       }
       const rec = { realm, key, why: "site", at, by_install: owner || prev?.by_install || "" };
       removed.set(rk(realm, key), rec);
       writes.push({ op: "removeBothFactions", ...rec });
+      return { ok: true, deleted: deletedAny };
     },
     async clearRemoved({ realm, key }) {
       removed.delete(rk(realm, key));
@@ -282,10 +298,28 @@ export function createFakeStore() {
     // The fake lists are built without channels; test/channels.test.js runs those on the real schema.
     async saveChannels({ installHash, entries, at }) {
       writes.push({ op: "saveChannels", hash: installHash, entries, at });
+      return entries.length * 2;
     },
     async saveServers({ installHash, entries, at }) {
+      if ((await this.countInstallNames(installHash)) === 0) return 0;
       for (const { id, realm } of entries) serverClaims.set(`${id}\0${installHash}`, { server_id: id, install_hash: installHash, realm, at });
       writes.push({ op: "saveServers", hash: installHash, entries, at });
+      return entries.length;
+    },
+    async checkTakeoffDaily(addrHash, today, maxPerDay) {
+      const k = ik(`__addr_takeoff__:${addrHash}`, today);
+      const cur = installs.get(k) || { hash: `__addr_takeoff__:${addrHash}`, day: today, sends: 0, seen: 0 };
+      if (cur.sends >= maxPerDay) return false;
+      cur.sends += 1;
+      installs.set(k, cur);
+      return true;
+    },
+    async recordBudgetWrites(today, count) {
+      if (!count || count <= 0) return;
+      const bk = ik("__daily_budget__", today);
+      const bCur = installs.get(bk) || { hash: "__daily_budget__", day: today, sends: 0, seen: 0 };
+      bCur.sends += count;
+      installs.set(bk, bCur);
     },
     getServerTally() {
       const tally = new Map();
@@ -341,6 +375,9 @@ export function createFakeStore() {
       }
       for (const [k, row] of installs.entries()) {
         if (row.day < today) installs.delete(k);
+      }
+      for (const [k, row] of versions.entries()) {
+        if (row.day < today - 365) versions.delete(k);
       }
       writes.push({ op: "dropOlderThan", cutoffDay, today });
     },

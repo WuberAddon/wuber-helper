@@ -9,7 +9,7 @@ import { createFakeStore } from "../src/store-fake.js";
 
 const INSTALL_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const INSTALL_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const ENV = { ADMIN_TOKEN: "secret-admin", INSTALL_SALT: "test-salt-16-chars-ok" };
+const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 
 function post(p, body, headers = {}) {
   return new Request(`https://helper.wuber.io${p}`, {
@@ -41,7 +41,7 @@ test("stage A: listed, taken off on the website, ordinary send, rebuild: stays o
   // 2. Takeoff from wuber.io -> rebuild -> not on the list
   nowSec += 60;
   const rTakeoff = await handler(
-    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io" }),
+    post("/v1/takeoff", { name: "Mia Farwalker", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
   );
   assert.equal(rTakeoff.status, 200);
   await rebuildDirtyLists({ listStore: store, nowSec });
@@ -101,7 +101,7 @@ test("stage A: listed, taken off on the website, ordinary send, rebuild: stays o
     post(
       "/v1/strike",
       { name: "Mia Farwalker", realm: "EU-PvE", undo: false },
-      { authorization: "Bearer secret-admin" },
+      { authorization: `Bearer ${ENV.ADMIN_TOKEN}` },
     ),
   );
   assert.equal(rStrike.status, 200);

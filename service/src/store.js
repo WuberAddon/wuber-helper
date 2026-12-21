@@ -15,6 +15,8 @@ const REQUIRED_METHODS = [
   "countVersion",
   "saveChannels",
   "saveServers",
+  "checkTakeoffDaily",
+  "recordBudgetWrites",
 ];
 
 /** Verify a store implementation provides every required method. */

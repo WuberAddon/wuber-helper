@@ -59,7 +59,8 @@ export function buildServersPayload(rows, made) {
 /** The Worker GET handler for /v1/servers. */
 export function createServersHandler({ listStore, now = () => Math.floor(Date.now() / 1000) }) {
   return async function handleServers(request) {
-    if (request.method.toUpperCase() !== "GET") {
+    const url = new URL(request.url);
+    if (request.method.toUpperCase() !== "GET" || url.search !== "") {
       return new Response(JSON.stringify({ ok: false, why: "not_found" }), { status: 404, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     let rows;
