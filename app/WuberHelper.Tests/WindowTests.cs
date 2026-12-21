@@ -1909,6 +1909,91 @@ public sealed class WindowTests
         });
     }
 
+    [Fact]
+    public void MainWindow_RemovalNotice_KeepItListed_KeepsTickedSetsRelistAndClearsNotice()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings
+            {
+                Install = new string('a', 32),
+                Characters =
+                [
+                    new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true, RemovalAsked = true }
+                ]
+            };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", true, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.True(form.removalNoticeRow.Visible);
+            Assert.Equal("Someone asked to remove Mia Farwalker from the list", form.removalNoticeLabel.Text);
+            Assert.Equal("Keep it listed", form.keepListedButton.Text);
+            Assert.Equal("Remove it", form.removeListedButton.Text);
+
+            form.keepListedButton.PerformClick();
+            Application.DoEvents();
+
+            Assert.True(settings.Characters[0].Ticked);
+            Assert.True(settings.Characters[0].PendingRelist);
+            Assert.False(settings.Characters[0].RemovalAsked);
+            Assert.False(form.removalNoticeRow.Visible);
+            Assert.Equal(1, engine.SyncCount);
+
+            SendPayload payload = PayloadBuilder.Build([snap], settings, new Dictionary<(string, string), RealmList>());
+            PayloadChar sentChar = Assert.Single(payload.Chars);
+            Assert.Equal("Mia Farwalker", sentChar.Name);
+            Assert.True(sentChar.Relist);
+        });
+    }
+
+    [Fact]
+    public void MainWindow_RemovalNotice_RemoveIt_UnticksEmitsOwnerOffAndDismissesNotice()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings
+            {
+                Install = new string('a', 32),
+                Characters =
+                [
+                    new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true, RemovalAsked = true }
+                ]
+            };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", "EU-PvE", [new CharacterRecord("Mia Farwalker", "EU-PvE", true, true)], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+            Application.DoEvents();
+
+            Assert.True(form.removalNoticeRow.Visible);
+
+            form.removeListedButton.PerformClick();
+            Application.DoEvents();
+
+            Assert.False(settings.Characters[0].Ticked);
+            Assert.True(settings.Characters[0].PendingOff);
+            Assert.True(settings.Characters[0].PendingOwnerOff);
+            Assert.False(settings.Characters[0].RemovalAsked);
+            Assert.False(form.removalNoticeRow.Visible);
+            Assert.Equal(1, engine.SyncCount);
+
+            SendPayload payload = PayloadBuilder.Build([snap], settings, new Dictionary<(string, string), RealmList>());
+            Assert.Empty(payload.Chars);
+            PayloadOff sentOff = Assert.Single(payload.Off);
+            Assert.Equal("Mia Farwalker", sentOff.Name);
+            Assert.True(sentOff.OwnerOff);
+            string json = PayloadBuilder.Serialize(payload);
+            Assert.Contains("\"owner_off\":true", json);
+        });
+    }
+
     private sealed class DelegateHandler(Func<HttpRequestMessage, HttpResponseMessage> fn) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

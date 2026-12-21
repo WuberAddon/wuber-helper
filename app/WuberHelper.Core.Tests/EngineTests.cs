@@ -708,4 +708,115 @@ public sealed class EngineTests
         }
         finally { Directory.Delete(temp, recursive: true); }
     }
+
+    [Fact]
+    public async Task TakeoffAsked_PersistsNotice_KeepListedSendsRelistAndClears()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        try
+        {
+            Queue<string> postAnswers = new([
+                """{"ok":true,"takeoff_asked":[{"name":"Mia Farwalker","realm":"EU-PvE","faction":"H"}]}""",
+                """{"ok":true}""",
+                """{"ok":true}"""
+            ]);
+            var handler = new ScriptedSendHandler(postAnswers);
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            // 1. Service responds with takeoff_asked -> stays ticked & listed, sets RemovalAsked and saves
+            await engine.SyncAsync(snaps, game, 16001);
+            Assert.True(settings.Characters[0].Ticked);
+            Assert.True(settings.Characters[0].WasListed);
+            Assert.True(settings.Characters[0].RemovalAsked);
+            HelperSettings reloaded = HelperSettings.Load(settingsPath);
+            Assert.True(reloaded.Characters[0].RemovalAsked);
+
+            // 2. Owner keeps it listed -> keeps ticked, clears notice, next send emits relist: true
+            settings.Characters[0].KeepListed();
+            Assert.True(settings.Characters[0].Ticked);
+            Assert.False(settings.Characters[0].RemovalAsked);
+            Assert.True(settings.Characters[0].PendingRelist);
+
+            await engine.SyncAsync(snaps, game, 16001);
+            using (var doc = System.Text.Json.JsonDocument.Parse(handler.PostBodies[1]))
+            {
+                var chars = doc.RootElement.GetProperty("chars").EnumerateArray().ToList();
+                Assert.Single(chars);
+                Assert.Equal("Mia Farwalker", chars[0].GetProperty("name").GetString());
+                Assert.True(chars[0].GetProperty("relist").GetBoolean());
+            }
+            Assert.False(settings.Characters[0].PendingRelist);
+            Assert.False(settings.Characters[0].RemovalAsked);
+
+            // 3. Subsequent send omits relist
+            await engine.SyncAsync(snaps, game, 16001);
+            using (var doc = System.Text.Json.JsonDocument.Parse(handler.PostBodies[2]))
+            {
+                var chars = doc.RootElement.GetProperty("chars").EnumerateArray().ToList();
+                Assert.Single(chars);
+                Assert.False(chars[0].TryGetProperty("relist", out _));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TakeoffAsked_RemoveFromList_UnticksAndEmitsOwnerOffPersistedUntilSent()
+    {
+        var (settings, snaps, temp, game) = CreateTestContext(paused: false);
+        string settingsPath = Path.Combine(temp, "settings.json");
+        settings.Characters[0].WasListed = true;
+        settings.Characters[0].RemovalAsked = true;
+        try
+        {
+            var handler = new FakeHandler { ThrowOnRequest = true };
+            using var client = new ListClient(handler, new ServiceEndpoints(1, "https://example.test", "https://example.test/v1/list/"));
+            var log = new SendLog(Path.Combine(temp, "sent.log"));
+            var engine = new Engine(settings, client, log, settingsPath);
+
+            settings.Characters[0].RemoveFromList();
+            Assert.False(settings.Characters[0].Ticked);
+            Assert.False(settings.Characters[0].RemovalAsked);
+            Assert.True(settings.Characters[0].PendingOff);
+            Assert.True(settings.Characters[0].PendingOwnerOff);
+            Assert.True(settings.HasPendingRemovals);
+            settings.Save(settingsPath);
+
+            // Network down: PendingOwnerOff stays persisted
+            bool okFail = await engine.SyncAsync(snaps, game, 16001);
+            Assert.False(okFail);
+            HelperSettings reloaded = HelperSettings.Load(settingsPath);
+            Assert.True(reloaded.Characters[0].PendingOff);
+            Assert.True(reloaded.Characters[0].PendingOwnerOff);
+
+            // Network back: sends off with owner_off: true and clears pending state
+            handler.ThrowOnRequest = false;
+            handler.Requests.Clear();
+            bool okRetry = await engine.SyncAsync(snaps, game, 16001);
+            Assert.True(okRetry);
+            var sendReq = Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post && r.Path == "/v1/send");
+            using (var doc = System.Text.Json.JsonDocument.Parse(sendReq.Body!))
+            {
+                Assert.Empty(doc.RootElement.GetProperty("chars").EnumerateArray());
+                var off = doc.RootElement.GetProperty("off").EnumerateArray().ToList();
+                Assert.Single(off);
+                Assert.Equal("Mia Farwalker", off[0].GetProperty("name").GetString());
+                Assert.True(off[0].GetProperty("owner_off").GetBoolean());
+            }
+            Assert.False(settings.Characters[0].PendingOff);
+            Assert.False(settings.Characters[0].PendingOwnerOff);
+            Assert.False(settings.Characters[0].WasListed);
+            Assert.False(settings.HasPendingRemovals);
+        }
+        finally
+        {
+            if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+        }
+    }
 }
