@@ -52,7 +52,7 @@ A message a player sends from inside the game is forwarded to a private Discord 
 - At most 60 sends and 1,000 sightings per install per UTC day.
 - At most 200 sightings per send request.
 - At most 100 new names per address and 5,000 in all per UTC day.
-- Database rows written per UTC day: **2,000 per address** and **24,000 in all** for everything. After that only names the install already lists are refreshed, once a day each, up to 1,000 rows more per address and **6,000 in all**. Removals always work. The numbers are in `src/check.js`.
+- Database rows written per UTC day: **2,000 per address** and **24,000 in all** for everything. Uploads from one address are counted one by one, also when they arrive together. After that only names the install already lists are refreshed, once a day each, up to 1,000 rows more per address and **6,000 in all**. Removals always work. The numbers are in `src/check.js`.
 - Once half of the 24,000 is used, a driver's "last heard" time moves in steps of 10 minutes.
 - Maximum request body size of 16 KB.
 - Website takeoff limit: **5 an hour and 10 a day per address**, with a 24-hour cooldown on legacy relisted entries.
@@ -66,8 +66,10 @@ A message a player sends from inside the game is forwarded to a private Discord 
 
 ## How removal works
 
+A removal and its record are written in one database transaction, and an upload looks at both again while it writes.
+
 - **Unticking in the Helper (`POST /v1/send` `off`):** immediately deletes the character if it was added by that install.
-- **"Remove it" in the Helper (`off` with `owner_off: true`):** counts only from the install whose listing stands, or was just taken off by the website. Other installs cannot list the name for 12 hours; the first one that does afterwards receives `takeoff_asked`, so its player is asked. The same install may list it again at any time. While another install holds the other side, only the own row is deleted.
+- **"Remove it" in the Helper (`off` with `owner_off: true`):** counts only from the install whose listing stands, or was just taken off by the website. Other installs cannot list the name for 7 days, except one whose own listing still stands; the first one that lists it afterwards receives `takeoff_asked`, so its player is asked. The same install may list it again at any time. While another install holds the other side, only the own row is deleted.
 - **Forgetting an install (`POST /v1/forget`):** deletes every character added by that install.
 - **Website removal (`POST /v1/takeoff`):** accepted only from origin `https://wuber.io` with `Sec-Fetch-Site: same-site`. Always deletes the character on both factions for that realm type, whoever listed it, and answers `removed: true`, or `removed: false` when it was on no list. It records:
   - `why = site_ask` when the listing was confirmed within 7 days: others cannot list the name for 7 days. The owner's next send re-lists the character and receives `takeoff_asked` so the Helper can ask the player whether to keep it off.

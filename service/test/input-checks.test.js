@@ -325,7 +325,7 @@ test("send caps chars and off at 50, checks limits before entity reads, and budg
   }
   const r1 = await handler(post("/v1/send", { v: 1, install: INSTALL_A, chars: chars70 }));
   assert.equal(r1.status, 200);
-  const nameSelects = executed.filter((s) => s.includes("FROM names WHERE realm = ?")).length;
+  const nameSelects = executed.filter((s) => s.startsWith("SELECT") && s.includes("FROM names WHERE realm = ?")).length;
   assert.ok(nameSelects <= MAX_CHARS_PER_INSTALL, `expected <= 50 name SELECTs, got ${nameSelects}`);
 
   // Exhaust daily sends for INSTALL_A, then send 50 chars: should not read names/removed at all

@@ -120,11 +120,11 @@ for (const kind of ["D1", "Fake"]) {
     assert.equal(await t.listed("H"), true);
   });
 
-  rule("a sign-off holds a name for 12 hours; then another Helper may list it and its player is asked", async () => {
+  rule("a sign-off holds a name for 7 days; then another Helper may list it and its player is asked", async () => {
     const t = setup(kind);
     await t.send(A, { chars: [on("H")] });
     await t.signOff(A, "H");
-    t.clock.sec += 12 * HOUR - 1;
+    t.clock.sec += 7 * DAY - 1;
     assert.deepEqual((await t.send(B, { chars: [on("H")] })).body, { ok: true, refused: [{ ...MIA, faction: "H", why: "taken_off" }] });
     t.clock.sec += 1;
     assert.deepEqual((await t.send(B, { chars: [on("H")] })).body, { ok: true, takeoff_asked: [{ ...MIA, faction: "H" }] });
@@ -139,11 +139,24 @@ for (const kind of ["D1", "Fake"]) {
     assert.equal(await t.removal(), null);
     await t.send(A, { chars: [on("H")] });
     await t.signOff(A, "H");
-    t.clock.sec += 11 * HOUR;
+    t.clock.sec += 6 * DAY;
     await t.signOff(A, "H");
-    t.clock.sec += HOUR;
+    t.clock.sec += DAY;
     assert.equal((await t.send(B, { chars: [on("H")] })).body.refused, undefined);
     assert.equal(await t.listed("H"), true);
+  });
+
+  rule("a sign-off by another install never holds up a listing that still stands", async () => {
+    const t = setup(kind);
+    await t.send(A, { chars: [on("H")] });
+    t.clock.sec += 8 * DAY;
+    await t.send(B, { chars: [on("A")] });
+    await t.signOff(B, "A");
+    assert.equal(await t.removal(), "owner_off");
+    assert.deepEqual((await t.send(A, { chars: [on("H")] })).body, { ok: true });
+    assert.equal(await t.removal(), null);
+    // It holds the name again, on both sides.
+    assert.deepEqual((await t.send(B, { chars: [on("A")] })).body, { ok: true, refused: [{ ...MIA, faction: "A", why: "other_helper" }] });
   });
 
   rule("a sign-off and the same name in one send: the sign-off counts", async () => {

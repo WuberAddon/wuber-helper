@@ -28,6 +28,9 @@ function createMockDb() {
         },
       };
     },
+    async batch(stmts) {
+      return Promise.all(stmts.map((s) => s.run()));
+    },
   };
   return db;
 }
@@ -75,6 +78,7 @@ test("every D1 query uses a primary key or an index", async () => {
     if (s.includes("from names") || s.includes("update names")) {
       const hasIndexedWhere =
         s.includes("where realm = ? and faction = ? and key = ?") ||
+        s.includes("where realm = ? and faction in ('h', 'a') and key = ?") || // two primary key lookups
         s.includes("where added_by = ?") ||
         s.includes("where confirmed_day < ?");
       assert.ok(hasIndexedWhere, `names query missing PK/index WHERE: ${sql}`);

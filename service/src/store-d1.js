@@ -19,6 +19,10 @@ import {
 
 /** An unchanged server claim is written again at most this often. */
 const SERVER_REFRESH_SEC = 86400;
+/** How often an upload is worked out again when another one from its address was stored in between. */
+const MAX_TRIES = 5;
+/** The address row refuses the whole batch (sends may not be NULL) when its counts are not those that were read. */
+const COUNTS_MOVED = "NOT NULL constraint failed: installs.sends";
 
 /** Create a Cloudflare D1-backed store; every query uses a primary key or index. */
 export function createD1Store(db) {
@@ -33,7 +37,18 @@ export function createD1Store(db) {
   const markDirty = (realm, faction) => markDirtyStmt(realm, faction).run();
 
   return assertStore({
-    async applySend({
+    /** Uploads of one address are counted one by one: one that was overtaken is worked out again from the new counts. */
+    async applySend(send) {
+      for (let i = 0; i < MAX_TRIES; i++) {
+        try {
+          return await this.sendOnce(send);
+        } catch (e) {
+          if (!String(e?.message).includes(COUNTS_MOVED)) throw e;
+        }
+      }
+      return { rateLimited: true, dailyBudget: false, offApplied: false, takenOff: [], takeoffAsked: [], refused: [], stored: false };
+    },
+    async sendOnce({
       installHash,
       addrHash = "",
       today,
@@ -217,14 +232,14 @@ export function createD1Store(db) {
       for (const c of chars) {
         const rKey = rk(c.realm, c.key);
         const rem = remMap.get(rKey);
-        const { list, ask } = removalAnswer(rem, installHash, nowSec, c.relist);
+        const k = nk(c.realm, c.faction, c.key);
+        const prev = nameMap.get(k);
+        const { list, ask } = removalAnswer({ rem, row: prev, installHash, nowSec, relist: c.relist });
         if (!list || signedOff.has(rKey)) {
           if (ask) takeoffAsked.push({ name: c.name, realm: c.realm, faction: c.faction });
           else if (rem?.why !== "strike") refuse(c, "taken_off"); // a removal by the team is not reported
           continue;
         }
-        const k = nk(c.realm, c.faction, c.key);
-        const prev = nameMap.get(k);
         if (prev?.added_by !== installHash) {
           if (heldByOther(prev, installHash, today) || otherSideHeld(c)) {
             refuse(c, "other_helper");
@@ -249,20 +264,26 @@ export function createD1Store(db) {
           }
         }
         if (rem) {
-          writeStmts.push(q("DELETE FROM removed WHERE realm = ? AND key = ? AND why = ?", c.realm, c.key, rem.why));
+          writeStmts.push(q("DELETE FROM removed WHERE realm = ? AND key = ? AND why = ? AND at = ?", c.realm, c.key, rem.why, rem.at));
           remMap.delete(rKey);
           if (ask) takeoffAsked.push({ name: c.name, realm: c.realm, faction: c.faction });
         }
 
         if (!prev) {
+          // Looked at again while writing: a removal or a listing of the other side may have come in since the read.
           writeStmts.push(
             q(
               "INSERT INTO names (realm, faction, key, name, role, last_open, place, confirmed_day, added_by) " +
-                "VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?) ON CONFLICT(realm, faction, key) DO UPDATE SET " +
+                "SELECT ?, ?, ?, ?, ?, 0, 0, ?, ? " +
+                "WHERE NOT EXISTS (SELECT 1 FROM removed WHERE realm = ? AND key = ?) " +
+                "AND NOT EXISTS (SELECT 1 FROM names WHERE realm = ? AND faction = ? AND key = ? AND added_by != ? AND confirmed_day >= ?) " +
+                "ON CONFLICT(realm, faction, key) DO UPDATE SET " +
                 "name = excluded.name, role = excluded.role, confirmed_day = excluded.confirmed_day, " +
                 `added_by = CASE WHEN names.confirmed_day < excluded.confirmed_day - ${OWNERSHIP_DAYS} THEN excluded.added_by ELSE names.added_by END ` +
                 `WHERE names.added_by = excluded.added_by OR names.confirmed_day < excluded.confirmed_day - ${OWNERSHIP_DAYS}`,
               c.realm, c.faction, c.key, c.name, c.role, today, installHash,
+              c.realm, c.key,
+              c.realm, otherSide(c.faction), c.key, installHash, today - OWNERSHIP_DAYS,
             ),
           );
           nameMap.set(k, {
@@ -366,12 +387,13 @@ export function createD1Store(db) {
         ),
       );
       if (addrHash) {
-        // sends = new names, seen = rows written.
-        writeStmts.push(
+        // sends = new names, seen = rows written. First in the batch: when the counts have moved, nothing is stored.
+        writeStmts.unshift(
           q(
             "INSERT INTO installs (hash, day, sends, seen) VALUES (?, ?, ?, ?) " +
-              "ON CONFLICT(hash, day) DO UPDATE SET sends = sends + excluded.sends, seen = seen + excluded.seen",
-            `__addr_new__:${addrHash}`, today, newNamesAdded, rowsWritten,
+              "ON CONFLICT(hash, day) DO UPDATE SET " +
+              "sends = CASE WHEN sends = ? AND seen = ? THEN sends + excluded.sends END, seen = seen + excluded.seen",
+            `__addr_new__:${addrHash}`, today, newNamesAdded, rowsWritten, addrRow ? addrRow.sends : -1, addrRow ? addrRow.seen : -1,
           ),
         );
       }
@@ -482,59 +504,45 @@ export function createD1Store(db) {
           return { ok: false, cooldown: true };
         }
       }
-      let activeOwner = "";
-      let staleOwner = "";
-      if (why !== "strike") {
-        for (const f of ["H", "A"]) {
-          const r = await q(
-            "SELECT added_by, confirmed_day FROM names WHERE realm = ? AND faction = ? AND key = ?",
-            realm, f, key,
-          ).first();
-          if (r?.added_by) {
-            if (r.confirmed_day >= today - OWNERSHIP_DAYS) {
-              if (!activeOwner) activeOwner = r.added_by;
-            } else if (!staleOwner) {
-              staleOwner = r.added_by;
-            }
-          }
-        }
-      }
-      let deletedAny = false;
-      for (const f of ["H", "A"]) {
-        const res = await q("DELETE FROM names WHERE realm = ? AND faction = ? AND key = ?", realm, f, key).run();
-        if (res?.meta?.changes > 0) {
-          await markDirty(realm, f);
-          deletedAny = true;
-        }
-      }
-      if (why === "strike") {
-        await q(
-          "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'strike', ?, '') " +
-            "ON CONFLICT(realm, key) DO UPDATE SET why = 'strike', at = excluded.at, by_install = ''",
-          realm, key, at,
-        ).run();
-        return { ok: true, deleted: deletedAny };
-      }
-      if (prev?.why === "strike") return { ok: true, deleted: deletedAny };
-      if (activeOwner) {
-        await q(
-          "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'site_ask', ?, ?) " +
-            "ON CONFLICT(realm, key) DO UPDATE SET why = 'site_ask', at = excluded.at, by_install = excluded.by_install " +
-            "WHERE removed.why != 'strike'",
-          realm, key, at, activeOwner,
-        ).run();
-        return { ok: true, deleted: deletedAny };
-      }
-      // Nothing was listed: an earlier removal stands as it is, it is not made longer.
-      if (!deletedAny && prev) return { ok: true, deleted: false };
-      const unownedOwner = staleOwner || byInstall;
-      await q(
-        "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'site_unowned', ?, ?) " +
-          "ON CONFLICT(realm, key) DO UPDATE SET why = 'site_unowned', at = excluded.at, by_install = excluded.by_install " +
-          "WHERE removed.why != 'strike'",
-        realm, key, at, unownedOwner,
-      ).run();
-      return { ok: true, deleted: deletedAny };
+      // One batch is one transaction: the note is made from the entry as it stands then, and nobody can list the name
+      // between the two.
+      const both = "realm = ? AND faction IN ('H', 'A') AND key = ?";
+      const notes = why === "strike"
+        ? [
+            q(
+              "INSERT INTO removed (realm, key, why, at, by_install) VALUES (?, ?, 'strike', ?, '') " +
+                "ON CONFLICT(realm, key) DO UPDATE SET why = 'strike', at = excluded.at, by_install = ''",
+              realm, key, at,
+            ),
+          ]
+        : [
+            q(
+              "INSERT INTO removed (realm, key, why, at, by_install) " +
+                "SELECT realm, key, CASE WHEN confirmed_day >= ? THEN 'site_ask' ELSE 'site_unowned' END, ?, added_by " +
+                `FROM names WHERE ${both} ORDER BY confirmed_day >= ? DESC, faction DESC LIMIT 1 ` +
+                "ON CONFLICT(realm, key) DO UPDATE SET why = excluded.why, at = excluded.at, by_install = excluded.by_install " +
+                "WHERE removed.why != 'strike'",
+              today - OWNERSHIP_DAYS, at, realm, key, today - OWNERSHIP_DAYS,
+            ),
+            // Nothing was listed: an earlier removal stands as it is, it is not made longer.
+            q(
+              "INSERT INTO removed (realm, key, why, at, by_install) SELECT ?, ?, 'site_unowned', ?, ? " +
+                `WHERE NOT EXISTS (SELECT 1 FROM names WHERE ${both}) ON CONFLICT(realm, key) DO NOTHING`,
+              realm, key, at, byInstall, realm, key,
+            ),
+          ];
+      const [listed] = await db.batch([
+        q(`SELECT faction FROM names WHERE ${both}`, realm, key),
+        ...notes,
+        q(
+          "INSERT INTO lists (realm, faction, body, made, dirty, ver) " +
+            `SELECT realm, faction, '', 0, 1, 1 FROM names WHERE ${both} ` +
+            "ON CONFLICT(realm, faction) DO UPDATE SET dirty = 1, ver = ver + 1",
+          realm, key,
+        ),
+        q(`DELETE FROM names WHERE ${both}`, realm, key),
+      ]);
+      return { ok: true, deleted: (listed?.results?.length || 0) > 0 };
     },
     async clearRemoved({ realm, key }) {
       await q("DELETE FROM removed WHERE realm = ? AND key = ?", realm, key).run();
@@ -578,14 +586,12 @@ export function createD1Store(db) {
     },
     async checkTakeoffDaily(addrHash, today, maxPerDay) {
       const key = `__addr_takeoff__:${addrHash}`;
-      const row = await q("SELECT sends FROM installs WHERE hash = ? AND day = ?", key, today).first();
-      if ((row?.sends || 0) >= maxPerDay) return false;
-      await q(
+      const row = await q(
         "INSERT INTO installs (hash, day, sends, seen) VALUES (?, ?, 1, 0) " +
-          "ON CONFLICT(hash, day) DO UPDATE SET sends = sends + 1",
-        key, today,
-      ).run();
-      return true;
+          "ON CONFLICT(hash, day) DO UPDATE SET sends = sends + 1 WHERE sends < ? RETURNING sends",
+        key, today, maxPerDay,
+      ).first();
+      return Boolean(row);
     },
     async recordBudgetWrites(today, count) {
       if (!count || count <= 0) return;

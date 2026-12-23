@@ -133,13 +133,13 @@ export function createFakeStore() {
       for (const c of chars) {
         const rKey = rk(c.realm, c.key);
         const rem = removed.get(rKey);
-        const { list, ask } = removalAnswer(rem, installHash, nowSec, c.relist);
+        const existing = names.get(nk(c.realm, c.faction, c.key));
+        const { list, ask } = removalAnswer({ rem, row: existing, installHash, nowSec, relist: c.relist });
         if (!list || signedOff.has(rKey)) {
           if (ask) takeoffAsked.push({ name: c.name, realm: c.realm, faction: c.faction });
           else if (rem?.why !== "strike") refuse(c, "taken_off"); // a removal by the team is not reported
           continue;
         }
-        const existing = names.get(nk(c.realm, c.faction, c.key));
         if (existing?.added_by !== installHash) {
           if (heldByOther(existing, installHash, today) || otherSideHeld(c)) {
             refuse(c, "other_helper");
@@ -338,45 +338,23 @@ export function createFakeStore() {
           return { ok: false, cooldown: true };
         }
       }
-      let activeOwner = "";
-      let staleOwner = "";
-      let deletedAny = false;
-      for (const faction of ["H", "A"]) {
-        const k = nk(realm, faction, key);
-        const row = names.get(k);
-        if (row) {
-          if (why !== "strike") {
-            if (row.confirmed_day >= today - OWNERSHIP_DAYS) {
-              if (!activeOwner) activeOwner = row.added_by;
-            } else if (!staleOwner) {
-              staleOwner = row.added_by;
-            }
-          }
-          names.delete(k);
-          markDirty(realm, faction);
-          deletedAny = true;
-        }
+      const rows = ["H", "A"].map((faction) => names.get(nk(realm, faction, key))).filter(Boolean);
+      const active = (row) => row.confirmed_day >= today - OWNERSHIP_DAYS;
+      const row = rows.find(active) || rows[0];
+      // The note first, then both sides. Nothing was listed: an earlier removal stands as it is, it is not made longer.
+      let rec = null;
+      if (why === "strike") rec = { why: "strike", by_install: "" };
+      else if (prev?.why !== "strike" && row) rec = { why: active(row) ? "site_ask" : "site_unowned", by_install: row.added_by };
+      else if (!prev) rec = { why: "site_unowned", by_install: byInstall };
+      if (rec) {
+        removed.set(rk(realm, key), { realm, key, at, ...rec });
+        writes.push({ op: "removeBothFactions", realm, key, at, ...rec });
       }
-      if (why === "strike") {
-        const rec = { realm, key, why: "strike", at, by_install: "" };
-        removed.set(rk(realm, key), rec);
-        writes.push({ op: "removeBothFactions", ...rec });
-        return { ok: true, deleted: deletedAny };
+      for (const r of rows) {
+        names.delete(nk(realm, r.faction, key));
+        markDirty(realm, r.faction);
       }
-      if (prev?.why === "strike") return { ok: true, deleted: deletedAny };
-      if (activeOwner) {
-        const rec = { realm, key, why: "site_ask", at, by_install: activeOwner };
-        removed.set(rk(realm, key), rec);
-        writes.push({ op: "removeBothFactions", ...rec });
-        return { ok: true, deleted: deletedAny };
-      }
-      // Nothing was listed: an earlier removal stands as it is, it is not made longer.
-      if (!deletedAny && prev) return { ok: true, deleted: false };
-      const unownedOwner = staleOwner || byInstall;
-      const rec = { realm, key, why: "site_unowned", at, by_install: unownedOwner };
-      removed.set(rk(realm, key), rec);
-      writes.push({ op: "removeBothFactions", ...rec });
-      return { ok: true, deleted: deletedAny };
+      return { ok: true, deleted: rows.length > 0 };
     },
     async clearRemoved({ realm, key }) {
       removed.delete(rk(realm, key));
