@@ -5,6 +5,7 @@ import {
   SEEN_WINDOW_SEC,
   MAX_SEEN_PLACE,
   MAX_SENDS_PER_ADDR_HOUR,
+  DAILY_REFRESH_RESERVE,
   MAX_DAILY_WRITES,
   checkSeenEntry,
 } from "../src/check.js";
@@ -41,13 +42,13 @@ test("item 4: checkSeenEntry caps place, future skew, and 30-day age window", ()
   assert.equal(checkSeenEntry({ ...base, at: nowSec - SEEN_WINDOW_SEC - 1 }, nowSec), null);
 });
 
-test("item 5: normalizeAddressKey groups IPv6 /64, handles IPv4-mapped, and enforces per-address hourly send limit", async () => {
+test("item 5: normalizeAddressKey groups IPv6 /56, handles IPv4-mapped, and enforces per-address hourly send limit", async () => {
   assert.equal(MAX_SENDS_PER_ADDR_HOUR, 60);
-  assert.equal(MAX_DAILY_WRITES, 30000);
+  assert.equal(MAX_DAILY_WRITES + DAILY_REFRESH_RESERVE, 30000);
 
   assert.equal(normalizeAddressKey(" 203.0.113.42 "), "203.0.113.42");
-  assert.equal(normalizeAddressKey("2001:db8:abcd:12::1"), "2001:0db8:abcd:0012::/64");
-  assert.equal(normalizeAddressKey("2001:0db8:abcd:0012:ffff::99"), "2001:0db8:abcd:0012::/64");
+  assert.equal(normalizeAddressKey("2001:db8:abcd:12::1"), "2001:0db8:abcd:0000::/56");
+  assert.equal(normalizeAddressKey("2001:0db8:abcd:0012:ffff::99"), "2001:0db8:abcd:0000::/56");
   assert.equal(normalizeAddressKey("::ffff:192.0.2.10"), "192.0.2.10");
   assert.equal(normalizeAddressKey(""), "unknown");
   assert.equal(normalizeAddressKey(null), "unknown");
@@ -57,7 +58,7 @@ test("item 5: normalizeAddressKey groups IPv6 /64, handles IPv4-mapped, and enfo
   const sendCounters = new Map();
   const handler = createHandler({ store, env: ENV, now: () => nowSec, sendCounters });
 
-  // 60 sends across two different installs from the same IPv6 /64 prefix succeed, 61st is 429
+  // 60 sends across two different installs from the same IPv6 /56 prefix succeed, 61st is 429
   for (let i = 0; i < 60; i++) {
     const install = i % 2 === 0 ? INSTALL_A : INSTALL_B;
     const ip = `2001:db8:abcd:12::${(i + 1).toString(16)}`;
@@ -69,9 +70,9 @@ test("item 5: normalizeAddressKey groups IPv6 /64, handles IPv4-mapped, and enfo
   );
   assert.equal(r61.status, 429);
 
-  // Different IPv6 /64 is unaffected
+  // Different IPv6 /56 is unaffected
   const rOther = await handler(
-    post("/v1/send", { v: 1, install: INSTALL_A, chars: [] }, { "cf-connecting-ip": "2001:db8:abcd:13::1" }),
+    post("/v1/send", { v: 1, install: INSTALL_A, chars: [] }, { "cf-connecting-ip": "2001:db8:abcd:112::1" }),
   );
   assert.equal(rOther.status, 200);
 
@@ -137,7 +138,7 @@ test("item 5: daily write-budget guard refuses /v1/send at limit while /v1/takeo
   assert.equal(rStrike.status, 200);
 });
 
-test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64, records site_unowned/site_ask, and never sets site_final", async () => {
+test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /56, records site_unowned/site_ask, and never sets site_final", async () => {
   const store = createFakeStore();
   let nowSec = 1765091400;
   const handler = createHandler({ store, env: ENV, now: () => nowSec });
@@ -231,7 +232,7 @@ test("item 6: takeoff enforces content-type and sec-fetch-site, groups IPv6 /64,
   );
   assert.equal(await store.isRemoved("EU-PvE", "mia farwalker"), null);
 
-  // IPv6 /64 shares takeoff hourly limit (fresh hour -> 5 allowed, 6th returns 429)
+  // IPv6 /56 shares takeoff hourly limit (fresh hour -> 5 allowed, 6th returns 429)
   nowSec += 3600;
   for (let i = 1; i <= 5; i++) {
     const r = await handler(
@@ -339,7 +340,7 @@ test("fix round: per-address daily new-name cap, Cloudflare rate-limiter binding
     maxCounterEntries: 50,
   });
 
-  // Two installs from the same IPv6 /64 can add at most 2 new names per day
+  // Two installs from the same IPv6 /56 can add at most 2 new names per day
   const r1 = await handler(
     post("/v1/send", {
       v: 1,

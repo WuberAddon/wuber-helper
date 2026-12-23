@@ -87,7 +87,10 @@ for (const [label, makeStore] of [
       }),
     );
     assert.equal(rOther.status, 200);
-    assert.deepEqual(await rOther.json(), { ok: true });
+    assert.deepEqual(await rOther.json(), {
+      ok: true,
+      refused: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", why: "taken_off" }],
+    });
     assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), false);
 
     // Next normal send from the owning install re-lists immediately, clears site_ask, and returns takeoff_asked
@@ -164,7 +167,7 @@ for (const [label, makeStore] of [
       }),
     );
 
-    // Day +7: still within 7-day window -> silently ignored, same { ok: true }
+    // Day +7: still within 7-day window -> not listed, and the answer says so
     nowSec += 7 * 86400;
     const rWithin = await handler(
       post("/v1/send", {
@@ -174,7 +177,10 @@ for (const [label, makeStore] of [
       }),
     );
     assert.equal(rWithin.status, 200);
-    assert.deepEqual(await rWithin.json(), { ok: true });
+    assert.deepEqual(await rWithin.json(), {
+      ok: true,
+      refused: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", why: "other_helper" }],
+    });
 
     // Confirm install B still does not own it (cannot remove it via off)
     await handler(
@@ -209,7 +215,7 @@ for (const [label, makeStore] of [
     assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), false);
   });
 
-  test(`[${label}] 4. owner_off sets owner_off and blocks all future listings; non-owner cannot set owner_off`, async () => {
+  test(`[${label}] 4. owner_off holds the name for other installs; its own install may list it again; non-owner cannot set owner_off`, async () => {
     const { store } = makeStore();
     const nowSec = 1765091400;
     const handler = createHandler({ store, env: ENV, now: () => nowSec });
@@ -252,17 +258,7 @@ for (const [label, makeStore] of [
     );
     assert.equal((await store.isRemoved("EU-PvE", "mia farwalker"))?.why, "owner_off");
 
-    // Neither owner (even with relist: true) nor another install can re-list
-    const rOwnerRetry = await handler(
-      post("/v1/send", {
-        v: 1,
-        install: INSTALL_A,
-        chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
-      }),
-    );
-    assert.deepEqual(await rOwnerRetry.json(), { ok: true });
-    assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), false);
-
+    // Another install cannot list the name now
     const rOtherRetry = await handler(
       post("/v1/send", {
         v: 1,
@@ -270,7 +266,10 @@ for (const [label, makeStore] of [
         chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d", relist: true }],
       }),
     );
-    assert.deepEqual(await rOtherRetry.json(), { ok: true });
+    assert.deepEqual(await rOtherRetry.json(), {
+      ok: true,
+      refused: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", why: "taken_off" }],
+    });
     assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), false);
 
     // Admin undo lifts owner_off
@@ -283,14 +282,26 @@ for (const [label, makeStore] of [
     );
     assert.equal(rUndo.status, 200);
     assert.equal(await store.isRemoved("EU-PvE", "mia farwalker"), null);
+
+    // Signed off again, then ticked again in the same Helper: listed at once
+    for (const body of [
+      { chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }] },
+      { off: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", owner_off: true }] },
+      { chars: [{ name: "Mia Farwalker", realm: "EU-PvE", faction: "H", role: "d" }] },
+    ]) {
+      const r = await handler(post("/v1/send", { v: 1, install: INSTALL_A, ...body }));
+      assert.deepEqual(await r.json(), { ok: true });
+    }
+    assert.equal(await store.hasName("EU-PvE", "H", "mia farwalker"), true);
+    assert.equal(await store.isRemoved("EU-PvE", "mia farwalker"), null);
   });
 
-  test(`[${label}] 5. unowned or stale (>7d) name taken off stays off 30 days for others while original owner can reclaim`, async () => {
+  test(`[${label}] 5. a stale (>7d) name taken off stays off 7 days for others, an unlisted one 12 hours, while original owner can reclaim`, async () => {
     const { store } = makeStore();
     let nowSec = 1765000000;
     const handler = createHandler({ store, env: ENV, now: () => nowSec });
 
-    // Case A: completely unlisted name taken off via /v1/takeoff -> site_unowned blocks for 30 days
+    // Case A: completely unlisted name taken off via /v1/takeoff -> site_unowned holds for 12 hours
     await handler(
       post("/v1/takeoff", { name: "Unlisted Char", realm: "EU-PvE" }, { origin: "https://wuber.io", "sec-fetch-site": "same-site" }),
     );
@@ -320,8 +331,8 @@ for (const [label, makeStore] of [
     assert.equal(await store.hasName("EU-PvE", "H", "stale owner"), false);
     assert.equal((await store.isRemoved("EU-PvE", "stale owner"))?.why, "site_unowned");
 
-    // Another install is blocked within 30 days
-    nowSec += 10 * 86400;
+    // Another install is held off within 7 days
+    nowSec += 6 * 86400;
     await handler(
       post("/v1/send", {
         v: 1,
@@ -331,7 +342,7 @@ for (const [label, makeStore] of [
     );
     assert.equal(await store.hasName("EU-PvE", "H", "stale owner"), false);
 
-    // Original owner A can reclaim within 30 days, clearing the site_unowned row
+    // Original owner A can reclaim meanwhile, clearing the site_unowned row
     await handler(
       post("/v1/send", {
         v: 1,
@@ -342,8 +353,7 @@ for (const [label, makeStore] of [
     assert.equal(await store.hasName("EU-PvE", "H", "stale owner"), true);
     assert.equal(await store.isRemoved("EU-PvE", "stale owner"), null);
 
-    // After 30 days from unlisted takeoff, Unlisted Char expires and can be listed
-    nowSec += 21 * 86400; // total 39 days since unlisted takeoff (> 30 days)
+    // The hold on the unlisted name is long over: it can be listed
     await handler(
       post("/v1/send", {
         v: 1,
@@ -421,7 +431,10 @@ test("[D1] 6. admin strike unchanged and legacy removed rows stay off until orig
         chars: [{ name, realm: "EU-PvE", faction: "H", role: "d", relist: true }],
       }),
     );
-    assert.deepEqual(await rOther.json(), { ok: true });
+    assert.deepEqual(await rOther.json(), {
+      ok: true,
+      refused: [{ name, realm: "EU-PvE", faction: "H", why: "taken_off" }],
+    });
     assert.equal(await store.hasName("EU-PvE", "H", key), false);
 
     // Owner normal send keeps off and returns takeoff_asked
