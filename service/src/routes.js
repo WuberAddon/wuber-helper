@@ -1,5 +1,7 @@
 import {
+  ADDR_REFRESH_RESERVE,
   ALLOWED_TAKEOFF_ORIGIN,
+  DAILY_REFRESH_RESERVE,
   MAX_BODY_BYTES,
   MAX_CHARS_PER_INSTALL,
   MAX_COUNTER_ENTRIES,
@@ -15,6 +17,7 @@ import {
   MAX_STRIKE_FAILS_PER_HOUR,
   MAX_TAKEOFF_PER_ADDR_DAY,
   MAX_TAKEOFF_PER_HOUR,
+  MAX_WRITES_PER_ADDR_DAY,
   MIN_ADMIN_TOKEN_LEN,
   TAKEOFF_RELIST_COOLDOWN_SEC,
   checkCharEntry,
@@ -116,7 +119,7 @@ async function readJsonBody(request) {
   }
 }
 
-/** Normalize IPv4 or IPv6 address (grouping IPv6 to /64 prefix); fallback to "unknown". */
+/** Normalize IPv4 or IPv6 address (grouping IPv6 to its /56, what one home line gets); fallback to "unknown". */
 export function normalizeAddressKey(rawIp) {
   if (typeof rawIp !== "string") return "unknown";
   const s = rawIp.trim().split("%")[0];
@@ -167,7 +170,7 @@ export function normalizeAddressKey(rawIp) {
     return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
   }
 
-  return `${full[0]}:${full[1]}:${full[2]}:${full[3]}::/64`;
+  return `${full[0]}:${full[1]}:${full[2]}:${full[3].slice(0, 2)}00::/56`;
 }
 
 function checkWindowLimit(counters, key, hour, max, maxEntries = MAX_COUNTER_ENTRIES) {
@@ -208,6 +211,9 @@ export function createHandler({
   strikeCounters = new Map(),
   fetcher = (url, init) => fetch(url, init),
   maxDailyWrites = MAX_DAILY_WRITES,
+  refreshReserve = DAILY_REFRESH_RESERVE,
+  maxWritesPerAddrDay = MAX_WRITES_PER_ADDR_DAY,
+  addrRefreshReserve = ADDR_REFRESH_RESERVE,
   maxDailyNewNames = MAX_DAILY_NEW_NAMES,
   maxNewNamesPerAddrDay = MAX_NEW_NAMES_PER_ADDR_DAY,
   maxCounterEntries = MAX_COUNTER_ENTRIES,
@@ -292,7 +298,8 @@ export function createHandler({
         return jsonResponse(429, { ok: false, why: "rate_limit" }, cors);
       }
       await listsChanged(ctx);
-      return jsonResponse(200, { ok: true }, cors);
+      // removed: whether a name was on a list. The form says so when there was nothing to take off.
+      return jsonResponse(200, { ok: true, removed: remRes?.deleted === true }, cors);
     }
 
     if (path === "/v1/strike") {
@@ -429,6 +436,10 @@ export function createHandler({
         return jsonResponse(200, { ok: true, ...update });
       }
 
+      const channelEntries = dropped || !Array.isArray(d.channels)
+        ? []
+        : d.channels.slice(0, MAX_CHANNEL_ENTRIES).map(checkChannelEntry).filter(Boolean);
+      const serverEntries = dropped ? [] : checkServerEntries(d.servers);
       const res = await store.applySend({
         installHash,
         addrHash,
@@ -439,47 +450,38 @@ export function createHandler({
         seen: dropped ? [] : seenEntries,
         maxChars: MAX_CHARS_PER_INSTALL,
         maxDailyWrites,
+        refreshReserve,
+        maxWritesPerAddrDay,
+        addrRefreshReserve,
         maxDailyNewNames,
         maxNewNamesPerAddrDay,
         maxSendsPerDay: MAX_SENDS_PER_DAY,
         maxSeenPerDay: MAX_SEEN_PER_DAY,
+        // Counted with the send: the version, each channel report with its list, each server claim.
+        extraRows: 1 + 2 * channelEntries.length + serverEntries.length,
       });
-      let auxWrites = 0;
-      if (!res.rateLimited && !res.dailyBudget) {
+      const saveExtras = !res.rateLimited && !res.dailyBudget && res.stored !== false;
+      if (saveExtras) {
         try {
           await store.countVersion({ day: today, version: version ?? "none", dropped });
-          auxWrites += 1;
         } catch {
           console.error("version count failed");
         }
       }
       // Which channel names work, per world. Never worth failing the send for.
-      if (!dropped && !res.rateLimited && !res.dailyBudget && Array.isArray(d.channels)) {
-        const entries = d.channels.slice(0, MAX_CHANNEL_ENTRIES).map(checkChannelEntry).filter(Boolean);
-        if (entries.length > 0) {
-          try {
-            auxWrites += (await store.saveChannels({ installHash, entries, at: nowSec })) || 0;
-          } catch {
-            console.error("channel report not saved");
-          }
+      if (saveExtras && channelEntries.length > 0) {
+        try {
+          await store.saveChannels({ installHash, entries: channelEntries, at: nowSec });
+        } catch {
+          console.error("channel report not saved");
         }
       }
       // Which realm type a numeric server id is, as this install says. Never worth failing the send for.
-      if (!dropped && !res.rateLimited && !res.dailyBudget && Array.isArray(d.servers)) {
-        const entries = checkServerEntries(d.servers);
-        if (entries.length > 0) {
-          try {
-            auxWrites += (await store.saveServers({ installHash, entries, at: nowSec })) || 0;
-          } catch {
-            console.error("server claims not saved");
-          }
-        }
-      }
-      if (auxWrites > 0) {
+      if (saveExtras && serverEntries.length > 0) {
         try {
-          await store.recordBudgetWrites(today, auxWrites);
+          await store.saveServers({ installHash, entries: serverEntries, at: nowSec, owns: res.owns });
         } catch {
-          console.error("budget update failed");
+          console.error("server claims not saved");
         }
       }
       await listsChanged(ctx);
@@ -493,6 +495,8 @@ export function createHandler({
         ok: true,
         ...(res.takenOff.length > 0 ? { taken_off: res.takenOff } : {}),
         ...(res.takeoffAsked?.length > 0 ? { takeoff_asked: res.takeoffAsked } : {}),
+        // Names of this send that are not on the list, and why: other_helper, taken_off or too_many.
+        ...(res.refused?.length > 0 ? { refused: res.refused } : {}),
         ...update,
       });
     }

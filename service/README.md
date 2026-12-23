@@ -12,8 +12,8 @@ This Cloudflare Worker stores and serves the sixteen Wuber Helper character list
 The D1 database has seven tables:
 
 - **`names`**: character name, realm type, faction, role (`d` driver, `c` clicker, `r` rider), last heard open timestamp, place number, last confirmed UTC day, and a salted SHA-256 hash of the install ID that added it.
-- **`removed`**: characters taken off via the website (`why = site_ask` for active owners, `why = site_unowned` for unowned/stale entries), by the owner (`why = owner_off`), or struck by an administrator (`why = strike`), per realm type.
-- **`installs`**: daily send, sighting, new-name, and takeoff counts per salted install hash or salted IP-prefix hash (IPv6 `/64`), used only for daily rate limits and cleared after the UTC day ends.
+- **`removed`**: characters taken off via the website (`why = site_ask` for active owners, `why = site_unowned` for stale entries and names on no list), by the owner (`why = owner_off`), or struck by an administrator (`why = strike`), per realm type.
+- **`installs`**: daily send, sighting, new-name, written-row and takeoff counts per salted install hash or salted address hash (IPv6 by its `/56`), used only for daily rate limits and cleared after the UTC day ends.
 - **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 16 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`.
 - **`helper_versions`**: how many uploads arrived each day from each Helper version (`none` when it sent no version), and how many of those were not stored. No install numbers, addresses or names. Pruned after 365 days.
 - **`channel_reports`**: per-world Wuber channel status reports per salted install hash, deleted after 7 days or by `/v1/forget`.
@@ -37,7 +37,7 @@ A message a player sends from inside the game is forwarded to a private Discord 
 
 - Account folder names, file paths, gold, rides, notes, blocks, favourites, chat text, or data from any other addon.
 - Raw install IDs (stored only as `SHA-256(INSTALL_SALT + install)`).
-- Raw IP or network addresses (never stored or logged; daily per-address rate limits store only a salted SHA-256 hash of the address or IPv6 `/64` prefix in `installs` for the current UTC day, deleted after the day ends).
+- Raw IP or network addresses (never stored or logged; daily per-address rate limits store only a salted SHA-256 hash of the address or IPv6 `/56` prefix in `installs` for the current UTC day, deleted after the day ends).
 
 ## How long a change takes
 
@@ -51,17 +51,31 @@ A message a player sends from inside the game is forwarded to a private Discord 
 - At most 50 own characters per install.
 - At most 60 sends and 1,000 sightings per install per UTC day.
 - At most 200 sightings per send request.
+- At most 100 new names per address and 5,000 in all per UTC day.
+- Database rows written per UTC day: **2,000 per address** and **24,000 in all** for everything. Uploads from one address are counted one by one, also when they arrive together. After that only names the install already lists are refreshed, once a day each, up to 1,000 rows more per address and **6,000 in all**. Removals always work. The numbers are in `src/check.js`.
+- Once half of the 24,000 is used, a driver's "last heard" time moves in steps of 10 minutes.
 - Maximum request body size of 16 KB.
 - Website takeoff limit: **5 an hour and 10 a day per address**, with a 24-hour cooldown on legacy relisted entries.
 - At most 2,000 entries per list file (ordered: drivers newest `last_open` first, then clickers, then riders).
 - Any character not confirmed by a Helper for 30 days is automatically removed by the scheduled job.
 
+## Who holds a name
+
+- The first install to list a character holds it, on both sides of that realm type, until it has not confirmed the name for 7 days.
+- `POST /v1/send` answers `refused: [{ name, realm, faction, why }]` for each sent character that is not on the list: `other_helper` (another install holds it), `taken_off` (a removal still holds it) or `too_many` (over 50). A Helper that does not know the field ignores it. An administrator strike is not reported.
+
 ## How removal works
 
+A removal and its record are written in one database transaction, and an upload looks at both again while it writes.
+
 - **Unticking in the Helper (`POST /v1/send` `off`):** immediately deletes the character if it was added by that install.
+- **"Remove it" in the Helper (`off` with `owner_off: true`):** counts only from the install whose listing stands, or was just taken off by the website. Other installs cannot list the name for 7 days, except one whose own listing still stands; the first one that lists it afterwards receives `takeoff_asked`, so its player is asked. The same install may list it again at any time. While another install holds the other side, only the own row is deleted.
 - **Forgetting an install (`POST /v1/forget`):** deletes every character added by that install.
-- **Website removal (`POST /v1/takeoff`):** accepted only from origin `https://wuber.io` with `Sec-Fetch-Site: same-site`. Deletes the character on both factions for that realm type and records `why = site_ask` if actively owned (within 7 days) or `why = site_unowned` (30-day block for others). An active owner's next send re-lists the character and receives `takeoff_asked` so the Helper can ask the player whether to keep it off (`owner_off: true`).
-- **Administrator strike (`POST /v1/strike`):** requires `Authorization: Bearer <ADMIN_TOKEN>`. Deletes the character on both factions and blocks it from being listed again by any install, even with `"relist": true`, until `undo: true` is sent.
+- **Website removal (`POST /v1/takeoff`):** accepted only from origin `https://wuber.io` with `Sec-Fetch-Site: same-site`. Always deletes the character on both factions for that realm type, whoever listed it, and answers `removed: true`, or `removed: false` when it was on no list. It records:
+  - `why = site_ask` when the listing was confirmed within 7 days: others cannot list the name for 7 days. The owner's next send re-lists the character and receives `takeoff_asked` so the Helper can ask the player whether to keep it off.
+  - `why = site_unowned` when it was older: others cannot list the name for 7 days.
+  - `why = site_unowned` without an install when the name was on no list: held for 12 hours, and not again until it has been listed.
+- **Administrator strike (`POST /v1/strike`):** requires `Authorization: Bearer <ADMIN_TOKEN>`. Deletes the character on both factions and blocks it from being listed again by any install, even with `"relist": true`, until `undo: true` is sent. The undo lifts any other removal too.
 
 ## Endpoints
 

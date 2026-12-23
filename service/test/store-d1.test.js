@@ -28,6 +28,9 @@ function createMockDb() {
         },
       };
     },
+    async batch(stmts) {
+      return Promise.all(stmts.map((s) => s.run()));
+    },
   };
   return db;
 }
@@ -75,6 +78,7 @@ test("every D1 query uses a primary key or an index", async () => {
     if (s.includes("from names") || s.includes("update names")) {
       const hasIndexedWhere =
         s.includes("where realm = ? and faction = ? and key = ?") ||
+        s.includes("where realm = ? and faction in ('h', 'a') and key = ?") || // two primary key lookups
         s.includes("where added_by = ?") ||
         s.includes("where confirmed_day < ?");
       assert.ok(hasIndexedWhere, `names query missing PK/index WHERE: ${sql}`);
@@ -208,6 +212,10 @@ test("D1 applySend batches reads and writes under 50 invocations and skips no-op
       let cnt = 0;
       for (const r of names.values()) if (r.added_by === args[0]) cnt++;
       return { results: [{ cnt }] };
+    }
+    // An own character is read with its other side in one statement, so the count of statements stays the same.
+    if (s.includes("from names where realm = ? and faction in ('h', 'a')")) {
+      return { results: ["H", "A"].map((f) => names.get(`${args[0]}\0${f}\0${args[1]}`)).filter(Boolean) };
     }
     if (s.startsWith("select realm, faction, key, name, role, last_open, place, confirmed_day, added_by from names")) {
       const r = names.get(`${args[0]}\0${args[1]}\0${args[2]}`);
