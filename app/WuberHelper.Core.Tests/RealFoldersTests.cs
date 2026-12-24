@@ -253,9 +253,9 @@ public sealed class RealFoldersTests
         {
             List<SavedFileReadResult> reads = g.SavedFiles.Select(p => SavedFileReader.ReadFile(p)).ToList();
             Assert.Equal(2, reads.Count(r => r.Success));
-            Assert.Equal(5, CharacterMerge.Merge(reads.Where(r => r.Success).Select(r => r.Snapshot!)).Count);
+            Assert.Equal(6, CharacterMerge.Merge(reads.Where(r => r.Success).Select(r => r.Snapshot!)).Count);
         }
-        Assert.Equal(8, CharacterMerge.Merge(g.SavedFiles.Select(p => SavedFileReader.ReadFile(p).Snapshot!)).Count);
+        Assert.Equal(9, CharacterMerge.Merge(g.SavedFiles.Select(p => SavedFileReader.ReadFile(p).Snapshot!)).Count);
     }
 
     [Fact]

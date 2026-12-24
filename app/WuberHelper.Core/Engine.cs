@@ -21,6 +21,12 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     public IReadOnlyDictionary<int, string> Servers => _servers;
     public DateTimeOffset? LastFetchedAt { get; private set; }
 
+    // Realm types and sides the service has no list for yet. The window reads this while a refresh may be writing it.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Realm, string Faction), bool> _notOpen = new();
+
+    /// <summary>The service answered that it has no list for this realm type and side yet, so nothing sent for it is on a list.</summary>
+    public bool IsListNotOpen(string realm, string faction) => _notOpen.ContainsKey((realm, faction));
+
     public void SeedHeldList(RealmList list)
     {
         _heldLists[(list.Realm, list.Faction)] = list;
@@ -247,7 +253,7 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
     }
 
     private List<(string Realm, string Faction)> ListTargets() =>
-        settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().Take(16).ToList();
+        settings.Characters.Where(c => (c.Ticked || c.WasListed) && ListRules.IsValidRealmType(c.Realm) && ListRules.IsValidFaction(c.Faction)).Select(c => (c.Realm, c.Faction)).Distinct().ToList();
 
     public async Task<bool> RefreshAsync(string? gameClientFolder, int? interfaceVersion, CancellationToken ct = default)
     {
@@ -266,6 +272,8 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
         foreach ((string realm, string faction) in targets)
         {
             ListFetchResult res = await client.FetchListResultAsync(realm, faction, ct, _etags.GetValueOrDefault((realm, faction)));
+            if (res.NoSuchList) KeepWaitingFor(realm, faction);
+            else if (res.List is not null || res.StatusCode == 304) _notOpen.TryRemove((realm, faction), out _);
             if (res.List is not null)
             {
                 _heldLists[(realm, faction)] = res.List;
@@ -313,6 +321,24 @@ public sealed class Engine(HelperSettings settings, ListClient client, SendLog s
             LastFetchedAt = now;
         }
         return anyUpdated || anyNotModified;
+    }
+
+    /// <summary>
+    /// A service that does not know a realm type takes the send, stores the other characters and leaves these out without
+    /// a word. They are not on the list, so they stay ticked and unconfirmed: every later send carries them again.
+    /// </summary>
+    private void KeepWaitingFor(string realm, string faction)
+    {
+        _notOpen[(realm, faction)] = true;
+        bool changed = false;
+        foreach (CharacterChoice c in settings.Characters)
+        {
+            if (!c.Ticked || !c.WasListed || c.Realm != realm || c.Faction != faction) continue;
+            c.WasListed = false;
+            c.SentUnconfirmed = true;
+            changed = true;
+        }
+        if (changed && settingsPath is not null) settings.Save(settingsPath);
     }
 
     /// <summary>Asks for the server table when six hours have passed since the last ask; a failed ask keeps the old table. True when the table changed.</summary>

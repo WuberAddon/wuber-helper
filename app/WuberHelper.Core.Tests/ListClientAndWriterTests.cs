@@ -159,7 +159,7 @@ public sealed class ListClientAndWriterTests
             {
                 new { name = "Mia Farwalker", realm = "EU-PvE", faction = "H" },
                 new { name = "Bad\"Name", realm = "EU-PvE", faction = "H" },
-                new { name = "Dan Oakhollow", realm = "EU-RPPvP", faction = "H" },
+                new { name = "Dan Oakhollow", realm = "EU-RP-PvP", faction = "H" },
                 new { name = "Dan Oakhollow", realm = "EU-PvE", faction = "X" }
             }
         });
@@ -200,7 +200,7 @@ public sealed class ListClientAndWriterTests
             {
                 new { name = "Mia Farwalker", realm = "EU-PvE", faction = "H" },
                 new { name = "Bad\"Name", realm = "EU-PvE", faction = "H" },
-                new { name = "Rita Roleplay", realm = "EU-RPPvP", faction = "H" },
+                new { name = "Rita Roleplay", realm = "EU-RP-PvP", faction = "H" },
                 new { name = "Rita Roleplay", realm = "EU-PvE", faction = "X" }
             }
         });

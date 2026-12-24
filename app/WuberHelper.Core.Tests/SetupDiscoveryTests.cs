@@ -37,7 +37,7 @@ public sealed class SetupDiscoveryTests : IDisposable
             	["totals"] = { ["avgWait"] = -nan(ind), ["best"] = 1.#INF, ["worst"] = -1.#IND },
             }
             """);
-        // A named account folder (older accounts): RP and an RP-PvP realm the list does not carry.
+        // A named account folder (older accounts): RP and RP-PvP.
         WriteSaved("MYACCOUNT", """
             WuberDB = {
             	["chars"] = {

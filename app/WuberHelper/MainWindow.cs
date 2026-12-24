@@ -322,7 +322,7 @@ public sealed class MainWindow : ThemedForm
         foreach (CharacterRecord rec in fileChars)
         {
             bool known = ListRules.IsValidRealmType(rec.RealmType);
-            if (!known && rec.RealmType != AccountSnapshot.UnknownRealmType) continue; // a realm type the list does not carry yet
+            if (!known && rec.RealmType != AccountSnapshot.UnknownRealmType) continue; // a realm type this Helper does not know
             if (!savedNames.Add(rec.Name)) continue;
             var fresh = new CharacterChoice
             {
@@ -684,8 +684,13 @@ public sealed class MainWindow : ThemedForm
         return true;
     }
 
+    internal const string ListOpensSoon = "This list opens soon. Nothing to do.";
+
     private string GetCharacterStatus(CharacterChoice c, bool listMe, bool picked = true)
     {
+        // Sent, but the service has no list for this realm type yet: the next sends carry the character until it has.
+        if (c.Ticked && listMe && c.SentUnconfirmed && !_engine.Settings.PendingForget && c.PreviousFaction is null && _engine.IsListNotOpen(c.Realm, c.Faction))
+            return ListOpensSoon;
         bool waitingToSend = _engine.Settings.PendingForget || c.PendingOff || c.PendingOwnerOff || c.PreviousFaction is not null || (!c.Ticked && (c.WasListed || c.SentUnconfirmed)) || (c.Ticked && listMe && !c.WasListed);
         if (waitingToSend) return "Waiting to send";
         if (!listMe) return "\"List me\" is off in Wuber";

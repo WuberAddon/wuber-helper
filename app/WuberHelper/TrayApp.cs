@@ -11,6 +11,8 @@ public interface IHelperEngine
     GameInstallInfo GameInfo { get; }
     IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists { get; }
     DateTimeOffset? LastFetchedAt { get; }
+    /// <summary>The list service has no list for this realm type and side yet.</summary>
+    bool IsListNotOpen(string realm, string faction) => false;
     IReadOnlyList<string> ReadSendLog();
     /// <summary>The newest entry of the send log; the window shows it on every redraw.</summary>
     string? ReadLastSent() => ReadSendLog().LastOrDefault();
@@ -64,6 +66,7 @@ internal sealed class CoreEngineAdapter : IHelperEngine, IDisposable
     public GameInstallInfo GameInfo { get; private set; }
     public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => _engine.HeldLists;
     public DateTimeOffset? LastFetchedAt => _engine.LastFetchedAt;
+    public bool IsListNotOpen(string realm, string faction) => _engine.IsListNotOpen(realm, faction);
 
     public CoreEngineAdapter(HelperSettings settings, ServiceEndpoints endpoints)
     {
