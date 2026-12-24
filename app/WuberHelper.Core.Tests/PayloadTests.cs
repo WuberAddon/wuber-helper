@@ -164,7 +164,7 @@ public sealed class PayloadTests
         [
             new DriverSighting("Both Factions", 1763400000, "EU-PvE", Unlisted: false),
             new DriverSighting("One Faction", 1763400100, "EU-PvE", Unlisted: false),
-            new DriverSighting("Unknown Realm", 1763400200, "EU-RPPvP", Unlisted: false)
+            new DriverSighting("Unknown Realm", 1763400200, "EU-Seasonal", Unlisted: false)
         ]);
 
         var held = new Dictionary<(string Realm, string Faction), RealmList>

@@ -154,7 +154,7 @@ public sealed class FirstRunWindow : ThemedForm
         foreach (CharacterRecord ch in CharacterMerge.Merge(snapshots))
         {
             bool unknownRealm = ch.RealmType == AccountSnapshot.UnknownRealmType;
-            // A realm type the game named but the list does not carry yet (RP-PvP): that is certain, not a guess.
+            // A realm type the game named that this Helper does not know (one newer than it is): that is certain, not a guess.
             bool unsupportedRealm = !unknownRealm && !ListRules.IsValidRealmType(ch.RealmType);
             string shownName = CharacterName.Display(ch.Name);
             var cb = new DarkCheckBox
@@ -284,7 +284,7 @@ public sealed class FirstRunWindow : ThemedForm
         _engine.Settings.Characters.Clear();
         foreach (CharRow r in _rows)
         {
-            if (r.Realm is null) continue; // a realm type the list does not carry yet
+            if (r.Realm is null) continue; // a realm type this Helper does not know
             _engine.Settings.Characters.Add(new CharacterChoice
             {
                 Name = r.Record.Name,

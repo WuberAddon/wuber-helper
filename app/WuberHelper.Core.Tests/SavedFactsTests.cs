@@ -139,12 +139,12 @@ public sealed class SavedFactsTests : IDisposable
     }
 
     [Fact]
-    public void Merge_ServerIdOfARealmTypeTheListDoesNotCarry_SaysThatRealmType()
+    public void Merge_ServerIdOfARealmTypeThisHelperDoesNotKnow_SaysThatRealmType()
     {
-        var snap = Snap("ACC", Older, Char("Pell Rowan", "US-RPPvP", "A", 7300), Char("Lena Duskmoor", Unknown, "A", 7300));
+        var snap = Snap("ACC", Older, Char("Pell Rowan", "US-Seasonal", "A", 7300), Char("Lena Duskmoor", Unknown, "A", 7300));
 
         CharacterRecord lena = CharacterMerge.Merge([snap]).Single(c => c.Name == "Lena Duskmoor");
-        Assert.Equal("US-RPPvP", lena.RealmType);
+        Assert.Equal("US-Seasonal", lena.RealmType);
         Assert.False(ListRules.IsValidRealmType(lena.RealmType));
     }
 
@@ -305,14 +305,14 @@ public sealed class SavedFactsTests : IDisposable
     }
 
     [Fact]
-    public void Fill_RealmTypeTheListDoesNotCarry_OrNoSide_FillsNothing()
+    public void Fill_RealmTypeThisHelperDoesNotKnow_OrNoSide_FillsNothing()
     {
         var pell = new CharacterChoice { Name = "Pell Rowan", Role = "r" };
         var pan = new CharacterChoice { Name = "Pan Neutral", Realm = "EU-PvE", RealmPicked = true, Role = "r" };
         var gone = new CharacterChoice { Name = "Gone Away", Role = "r" };
         HelperSettings settings = Settings(pell, pan, gone);
 
-        Assert.False(settings.FillFromFiles([Char("Pell Rowan", "US-RPPvP", "A"), Char("Pan Neutral", "EU-PvE")]));
+        Assert.False(settings.FillFromFiles([Char("Pell Rowan", "US-Seasonal", "A"), Char("Pan Neutral", "EU-PvE")]));
         Assert.Equal((string.Empty, string.Empty), (pell.Realm, pell.Faction));
         Assert.Equal(("EU-PvE", string.Empty), (pan.Realm, pan.Faction));
         Assert.Equal((string.Empty, string.Empty), (gone.Realm, gone.Faction));

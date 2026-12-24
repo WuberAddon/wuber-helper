@@ -7,7 +7,7 @@ namespace WuberHelper.Core;
 
 public static class ListRules
 {
-    public static readonly IReadOnlyList<string> RealmTypes = ["EU-PvE", "EU-PvP", "EU-RP", "EU-HC", "US-PvE", "US-PvP", "US-RP", "US-HC"];
+    public static readonly IReadOnlyList<string> RealmTypes = ["EU-PvE", "EU-PvP", "EU-RP", "EU-RPPvP", "EU-HC", "US-PvE", "US-PvP", "US-RP", "US-RPPvP", "US-HC"];
     public static readonly IReadOnlyList<string> Factions = ["H", "A"];
     public static readonly IReadOnlyList<string> Roles = ["d", "r", "c"];
     public static bool IsValidRealmType(string? r) => r is not null && RealmTypes.Contains(r);

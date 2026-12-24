@@ -351,7 +351,7 @@ public static class RealFolderScenarios
 
     /// <summary>
     /// Two subscriptions on one login (numbered folders) and an older named account, on a second drive in a folder
-    /// with spaces and an accent. Realm types of both regions, one the list does not carry, a character with
+    /// with spaces and an accent. Realm types of both regions, one this Helper does not know, a character with
     /// "List me" off, a crew helper, and a character the game named no realm for in each account.
     /// </summary>
     public static RealFolderScenario SeveralAccounts()
@@ -369,6 +369,7 @@ public static class RealFolderScenarios
         t.Account("OLDACCOUNT", SavedLua.Text([
             new SavedChar("mara stillwind", "EU-RP"),
             new SavedChar("pell rowan", "EU-RPPvP"),
+            new SavedChar("wren ashdown", "EU-Seasonal"),
             new SavedChar("nia o'dell", "EU-PvE", Captain: "Ivo Brightwater"),
         ], accountRuleset: "EU-RP"), Earlier);
         // A stray folder some tools leave beside the accounts: not an account.
@@ -381,6 +382,7 @@ public static class RealFolderScenarios
             new("kael ironbrook", "US-HC", ListMe: false),
             new("mara stillwind", "EU-RP"),
             new("pell rowan", "EU-RPPvP"),
+            new("wren ashdown", "EU-Seasonal"),
             new("nia o'dell", "EU-PvE"),
         ], savedFiles: 3, readableFiles: 3);
     }

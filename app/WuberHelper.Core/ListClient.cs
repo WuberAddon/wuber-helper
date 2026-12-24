@@ -6,7 +6,8 @@ namespace WuberHelper.Core;
 
 public sealed record TakenOffEntry(string Name, string Realm, string Faction);
 
-public sealed record ListFetchResult(int StatusCode, RealmList? List, string? ETag = null);
+/// <summary>NoSuchList: the service itself answered that it has no list for this realm type (a Helper newer than the service).</summary>
+public sealed record ListFetchResult(int StatusCode, RealmList? List, string? ETag = null, bool NoSuchList = false);
 
 public sealed record ApiResponse(bool Ok, int StatusCode, string? Why, string? Error = null, IReadOnlyList<TakenOffEntry>? TakenOff = null, bool OffApplied = false, IReadOnlyList<TakenOffEntry>? TakeoffAsked = null)
 {
@@ -172,9 +173,24 @@ public sealed class ListClient : IDisposable
                 string? body = await HelperSettings.ReadBodyAsync(res.Content, HelperSettings.MaxListResponseBytes, ct);
                 if (body is not null) list = ParseAndValidateList(body, realm, faction);
             }
-            return new ListFetchResult(code, list, list is null ? null : res.Headers.ETag?.ToString());
+            bool noSuchList = res.StatusCode == System.Net.HttpStatusCode.NotFound
+                && SaysNotFound(await HelperSettings.ReadBodyAsync(res.Content, HelperSettings.MaxApiResponseBytes, ct));
+            return new ListFetchResult(code, list, list is null ? null : res.Headers.ETag?.ToString(), noSuchList);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return new ListFetchResult(0, null); }
+    }
+
+    // Only the service's own answer counts: any other 404 (a proxy, a page not there for a moment) says nothing about the realm type.
+    private static bool SaysNotFound(string? body)
+    {
+        if (string.IsNullOrEmpty(body)) return false;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("why", out JsonElement why)
+                && why.ValueKind == JsonValueKind.String && why.GetString() == "not_found";
+        }
+        catch (JsonException) { return false; }
     }
 
     public async Task<RealmList?> FetchListAsync(string realm, string faction, CancellationToken ct = default) =>

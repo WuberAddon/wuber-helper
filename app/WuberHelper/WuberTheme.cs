@@ -225,6 +225,8 @@ internal sealed class DarkComboBox : ComboBox
         BackColor = WuberTheme.InputBg;
         ForeColor = WuberTheme.Text;
         ItemHeight = 20;
+        // Windows shows 8 choices and hides the rest below; every realm type should be in view at once.
+        MaxDropDownItems = 12;
     }
 
     public void SizeToItems(int minWidth = 96)

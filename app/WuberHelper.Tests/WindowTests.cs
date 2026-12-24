@@ -20,6 +20,8 @@ public sealed class WindowTests
         public IReadOnlyDictionary<(string Realm, string Faction), RealmList> HeldLists => MutableHeldLists;
         public DateTimeOffset? MutableLastFetchedAt { get; set; }
         public DateTimeOffset? LastFetchedAt => MutableLastFetchedAt;
+        public HashSet<(string Realm, string Faction)> NotOpen { get; } = new();
+        public bool IsListNotOpen(string realm, string faction) => NotOpen.Contains((realm, faction));
         public IReadOnlyList<string> ReadSendLog() => MutableSendLog;
         public void SetPaused(bool paused) => Settings.Paused = paused;
         public Task<bool> SyncAsync(CancellationToken ct = default) { SyncCount++; return Task.FromResult(true); }
@@ -285,13 +287,13 @@ public sealed class WindowTests
     }
 
     [Fact]
-    public void FirstRun_RealmTypeTheListDoesNotCarry_IsNotOffered()
+    public void FirstRun_RealmTypeThisHelperDoesNotKnow_IsNotOffered()
     {
         RunSta(() =>
         {
             var settings = new HelperSettings { Install = new string('a', 32) };
             var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.6.1", 16001, Array.Empty<string>(), null);
-            var snap = new AccountSnapshot("ACC1", null, [new CharacterRecord("Pell Rowan", "US-RPPvP", true, true)], Array.Empty<DriverSighting>());
+            var snap = new AccountSnapshot("ACC1", null, [new CharacterRecord("Pell Rowan", "US-Seasonal", true, true)], Array.Empty<DriverSighting>());
             var engine = new FakeEngine(settings, game, [snap]);
             using var form = new FirstRunWindow(engine);
             ShowOffScreen(form);
@@ -301,6 +303,128 @@ public sealed class WindowTests
             form.joinButton.PerformClick();
             Application.DoEvents();
             Assert.Empty(engine.Settings.Characters);
+        });
+    }
+
+    private static readonly string[] EveryRealmType =
+        ["EU-PvE", "EU-PvP", "EU-RP", "EU-RPPvP", "EU-HC", "US-PvE", "US-PvP", "US-RP", "US-RPPvP", "US-HC"];
+
+    [Fact]
+    public void FirstRun_RpPvpNamedByTheGame_IsPickedAndCanBeJoined()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.9.9", 16001, Array.Empty<string>(), null);
+            var snap = new AccountSnapshot("ACC1", null, [
+                new CharacterRecord("Pell Rowan", "US-RPPvP", true, true, Faction: "A"),
+                new CharacterRecord("Mara Stillwind", "EU-RPPvP", true, false, Faction: "H")
+            ], Array.Empty<DriverSighting>());
+            var engine = new FakeEngine(settings, game, [snap]);
+            using var form = new FirstRunWindow(engine);
+            ShowOffScreen(form);
+
+            Assert.True(form.GetCharacterCheckBox("Pell Rowan")!.Checked);
+            Assert.Equal("US-RPPvP", RealmBox(form, "Pell Rowan").SelectedItem);
+            Assert.True(form.GetCharacterCheckBox("Mara Stillwind")!.Enabled);
+            Assert.Equal("EU-RPPvP", RealmBox(form, "Mara Stillwind").SelectedItem);
+            Assert.DoesNotContain(AllControls(form), c => c.Text == FirstRunWindow.RealmNotListedYet);
+            form.GetCharacterCheckBox("Mara Stillwind")!.Checked = true;
+            form.joinButton.PerformClick();
+            Application.DoEvents();
+            Assert.Equal([("Pell Rowan", "US-RPPvP", "A", true), ("Mara Stillwind", "EU-RPPvP", "H", true)],
+                engine.Settings.Characters.Select(c => (c.Name, c.Realm, c.Faction, c.Ticked)));
+        });
+    }
+
+    [Fact]
+    public void EveryRealmTypeBox_OffersRpPvpBesideRp_AndShowsAllChoicesAtOnce()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateUnknownRealmEngine(new HelperSettings { Install = new string('a', 32) });
+            using var setup = new FirstRunWindow(engine);
+            ShowOffScreen(setup);
+            using var main = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(main);
+            foreach (Control window in new Control[] { setup, main })
+            {
+                ComboBox box = RealmBox(window, "Rita Roleplay");
+                Assert.Equal(["Pick one", .. EveryRealmType], box.Items.Cast<string>());
+                Assert.True(box.MaxDropDownItems >= box.Items.Count, "some realm types are hidden below the open list");
+            }
+            RealmBox(main, "Rita Roleplay").SelectedItem = "EU-RPPvP";
+            Application.DoEvents();
+            Assert.Equal("EU-RPPvP", Assert.Single(engine.Settings.Characters).Realm);
+            Assert.Equal(EveryRealmType, RealmBox(main, "Rita Roleplay").Items.Cast<string>());
+        });
+    }
+
+    [Fact]
+    public void MainWindow_RpPvpCharacterAnOlderHelperLeftOut_IsShown_AndCanBeTickedAtOnce()
+    {
+        RunSta(() =>
+        {
+            // An older Helper saved nothing for a character on a realm type it did not know.
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "A", Role = "d", Ticked = true, WasListed = true });
+            engine.MutableSnapshots.Add(new AccountSnapshot("ACC2", null, [new CharacterRecord("Pell Rowan", "EU-RPPvP", true, false, Faction: "H")], Array.Empty<DriverSighting>()));
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+
+            CheckBox pell = form.GetCharacterCheckBox("Pell Rowan")!;
+            Assert.True(pell.Enabled);
+            Assert.False(pell.Checked);
+            Assert.Equal("EU-RPPvP", RealmBox(form, "Pell Rowan").SelectedItem);
+            pell.Checked = true;
+            Application.DoEvents();
+            CharacterChoice saved = Assert.Single(engine.Settings.Characters, c => c.Name == "Pell Rowan");
+            Assert.Equal(("EU-RPPvP", "H", true), (saved.Realm, saved.Faction, saved.Ticked));
+        });
+    }
+
+    [Fact]
+    public void MainWindow_CharacterListedUnderAnotherTypeForWantOfRpPvp_StaysAsPicked_UntilThePlayerChangesIt()
+    {
+        RunSta(() =>
+        {
+            var settings = new HelperSettings { Install = new string('a', 32) };
+            settings.Characters.Add(new CharacterChoice { Name = "Pell Rowan", Realm = "EU-RP", RealmPicked = true, Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            var game = new GameInstallInfo(true, Path.Combine(Path.GetTempPath(), "wow-fixture", "_forever_"), "2.9.9", 16001, Array.Empty<string>(), null);
+            var engine = new FakeEngine(settings, game, [new AccountSnapshot("ACC1", null, [new CharacterRecord("Pell Rowan", "EU-RPPvP", true, true, Faction: "H")], Array.Empty<DriverSighting>())]);
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+
+            CharacterChoice pell = Assert.Single(settings.Characters);
+            Assert.Equal(("EU-RP", "On the list"), (pell.Realm, form.GetCharacterStatusText("Pell Rowan")));
+
+            RealmBox(form, "Pell Rowan").SelectedItem = "EU-RPPvP";
+            Application.DoEvents();
+            Assert.Equal(("EU-RPPvP", "EU-RP", "H"), (pell.Realm, pell.PreviousRealm, pell.PreviousFaction));
+            Assert.Equal("Waiting to send", form.GetCharacterStatusText("Pell Rowan"));
+        });
+    }
+
+    [Fact]
+    public void MainWindow_ListTheServiceDoesNotHaveYet_SaysSoKindly_AndOnlyForThatCharacter()
+    {
+        RunSta(() =>
+        {
+            FakeEngine engine = CreateFirstRunEngine();
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Mia Farwalker", Realm = "EU-PvE", Faction = "H", Role = "d", Ticked = true, WasListed = true });
+            engine.Settings.Characters.Add(new CharacterChoice { Name = "Pell Rowan", Realm = "EU-RPPvP", RealmPicked = true, Faction = "H", Role = "d", Ticked = true, SentUnconfirmed = true });
+            engine.NotOpen.Add(("EU-RPPvP", "H"));
+            using var form = new MainWindow(engine, new FakeStartupRegistry());
+            ShowOffScreen(form);
+
+            Assert.Equal("This list opens soon. Nothing to do.", form.GetCharacterStatusText("Pell Rowan"));
+            Assert.Equal("On the list", form.GetCharacterStatusText("Mia Farwalker"));
+
+            engine.NotOpen.Clear();
+            engine.Settings.Characters[1].WasListed = true;
+            engine.Settings.Characters[1].SentUnconfirmed = false;
+            form.RefreshView();
+            Assert.Equal("On the list", form.GetCharacterStatusText("Pell Rowan"));
         });
     }
 
