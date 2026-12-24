@@ -56,21 +56,23 @@ test("checkRole accepts d, r, c and rejects others", () => {
   }
 });
 
-test("checkRealm accepts the 8 realm types and rejects EU-RPPvP", () => {
-  assert.equal(REALMS.length, 8);
+test("checkRealm accepts the 10 realm types and nothing else", () => {
+  assert.equal(REALMS.length, 10);
   for (const realm of [
     "EU-PvE",
     "EU-PvP",
     "EU-RP",
+    "EU-RPPvP",
     "EU-HC",
     "US-PvE",
     "US-PvP",
     "US-RP",
+    "US-RPPvP",
     "US-HC",
   ]) {
     assert.equal(checkRealm(realm), realm);
   }
-  for (const bad of ["EU-RPPvP", "US-RPPvP", "eu-pve", "", null]) {
+  for (const bad of ["EU-RP-PvP", "eu-rppvp", "RPPvP", "KR-RPPvP", "eu-pve", "", null]) {
     assert.equal(checkRealm(bad), null);
   }
 });

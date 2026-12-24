@@ -40,7 +40,7 @@ export function buildListPayload(realm, faction, rows, made, channels = null) {
   return JSON.stringify({ v: 1, made, realm, faction, names, ...(channels ? { channels } : {}) });
 }
 
-/** Build all 16 (realm, faction) list payloads from a keyed map of rows. */
+/** Build all 20 (realm, faction) list payloads from a keyed map of rows. */
 export function buildAllLists(rowsByKey, made) {
   const out = new Map();
   for (let i = 0; i < REALMS.length; i++) {
@@ -135,7 +135,7 @@ async function rebuildList(listStore, { realm, faction, ver }, nowSec) {
   await listStore.saveList(realm, faction, body, nowSec, ver);
 }
 
-/** Rebuild up to maxPerRun dirty lists and clear their dirty flag. */
+/** Rebuild up to maxPerRun dirty lists and clear their dirty flag; any left over stay dirty for the next run. */
 export async function rebuildDirtyLists({ listStore, nowSec, maxPerRun = 16 }) {
   const dirty = await listStore.getDirtyLists();
   const batch = dirty.slice(0, maxPerRun);

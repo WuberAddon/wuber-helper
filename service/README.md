@@ -1,6 +1,6 @@
 # Wuber Helper List Service
 
-This Cloudflare Worker stores and serves the sixteen Wuber Helper character lists (eight realm types times two factions: Horde `H` and Alliance `A`) at `https://helper.wuber.io`.
+This Cloudflare Worker stores and serves the twenty Wuber Helper character lists (ten realm types times two factions: Horde `H` and Alliance `A`) at `https://helper.wuber.io`.
 
 ## Public vs private
 
@@ -14,7 +14,7 @@ The D1 database has seven tables:
 - **`names`**: character name, realm type, faction, role (`d` driver, `c` clicker, `r` rider), last heard open timestamp, place number, last confirmed UTC day, and a salted SHA-256 hash of the install ID that added it.
 - **`removed`**: characters taken off via the website (`why = site_ask` for active owners, `why = site_unowned` for stale entries and names on no list), by the owner (`why = owner_off`), or struck by an administrator (`why = strike`), per realm type.
 - **`installs`**: daily send, sighting, new-name, written-row and takeoff counts per salted install hash or salted address hash (IPv6 by its `/56`), used only for daily rate limits and cleared after the UTC day ends.
-- **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 16 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`.
+- **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 20 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`.
 - **`helper_versions`**: how many uploads arrived each day from each Helper version (`none` when it sent no version), and how many of those were not stored. No install numbers, addresses or names. Pruned after 365 days.
 - **`channel_reports`**: per-world Wuber channel status reports per salted install hash, deleted after 7 days or by `/v1/forget`.
 - **`server_claims`**: numeric server ID to realm type mappings per salted install hash, deleted after 60 days or by `/v1/forget`.
@@ -79,7 +79,7 @@ A removal and its record are written in one database transaction, and an upload 
 
 ## Endpoints
 
-- `GET /v1/list/<realm>/<faction>.json` — returns the JSON list for one of the 16 `(realm, faction)` pairs (`304` with no body when `If-None-Match` matches its `ETag`), or `404` for an unknown realm type or faction.
+- `GET /v1/list/<realm>/<faction>.json` — returns the JSON list for one of the 20 `(realm, faction)` pairs (`304` with no body when `If-None-Match` matches its `ETag`), or `404` for an unknown realm type or faction.
 - `POST /v1/send` — submits ticked characters, unticked (`off`) characters, and `seen` driver sightings.
 - `POST /v1/forget` — removes all names added by an install.
 - `POST /v1/feedback` — forwards one feedback message (`503` until `FEEDBACK_WEBHOOK` is set, `502` when Discord does not take it).
