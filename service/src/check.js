@@ -2,10 +2,12 @@ export const REALMS = Object.freeze([
   "EU-PvE",
   "EU-PvP",
   "EU-RP",
+  "EU-RPPvP",
   "EU-HC",
   "US-PvE",
   "US-PvP",
   "US-RP",
+  "US-RPPvP",
   "US-HC",
 ]);
 

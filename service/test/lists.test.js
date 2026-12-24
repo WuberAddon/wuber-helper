@@ -239,7 +239,7 @@ test("runScheduled drops names confirmed 31 days ago, keeps 29 days ago, and reb
   assert.deepEqual(saved.names, [["Fresh Driver", "d", 2000, 2]]);
 });
 
-test("buildAllLists builds all 16 lists from 5,000 fake names in under 50 ms (median of 5)", () => {
+test("buildAllLists builds all 20 lists from 5,000 fake names in under 50 ms (median of 5)", () => {
   const rowsByKey = new Map();
   for (const r of REALMS) {
     for (const f of FACTIONS) {
@@ -270,7 +270,7 @@ test("buildAllLists builds all 16 lists from 5,000 fake names in under 50 ms (me
   samples.sort((a, b) => a - b);
   const medianMs = samples[2];
 
-  assert.equal(built.size, 16);
+  assert.equal(built.size, 20);
   assert.ok(
     medianMs < 50,
     `buildAllLists median ${medianMs.toFixed(2)} ms (samples: ${samples.map((s) => s.toFixed(2)).join(", ")}; budget < 50 ms)`,
@@ -300,7 +300,7 @@ test("GET /v1/list replies let any web page read them (the wuber.io growing card
   assert.equal(missing.headers.get("access-control-allow-origin"), "*");
 });
 
-test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list for all 16 pairs, and 404s unknown", async () => {
+test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list for all 20 pairs, and 404s unknown", async () => {
   const backing = createInMemoryNameBacking();
   const body = buildListPayload("EU-PvE", "H", [{ name: "Mia Farwalker", role: "d", last_open: 1765091400, place: 3 }], 1765093320);
   backing.setClean("EU-PvE", "H", body, 1765093320);
@@ -324,7 +324,8 @@ test("GET /v1/list/<realm>/<faction>.json serves cached JSON or empty list for a
   }
 
   for (const badUrl of [
-    "https://helper.wuber.io/v1/list/EU-RPPvP/H.json",
+    "https://helper.wuber.io/v1/list/EU-RP-PvP/H.json",
+    "https://helper.wuber.io/v1/list/EU-RPPVP/H.json",
     "https://helper.wuber.io/v1/list/EU-PvE/X.json",
     "https://helper.wuber.io/v1/list/Mars/H.json",
     "https://helper.wuber.io/v1/list/EU-PvE/N.json",
@@ -415,7 +416,7 @@ test("worker fetch and scheduled wire GET /v1/list, POST writes, and cron drop+r
   assert.equal(getRes.status, 200);
   assert.equal(getRes.headers.get("cache-control"), "public, max-age=5");
 
-  const badGet = await worker.fetch(new Request("https://helper.wuber.io/v1/list/EU-RPPvP/H.json"), env);
+  const badGet = await worker.fetch(new Request("https://helper.wuber.io/v1/list/EU-RP-PvP/H.json"), env);
   assert.equal(badGet.status, 404);
 
   const badPost = await worker.fetch(
