@@ -34,9 +34,8 @@ Only seven things are sent:
 - You can leave at any time by unticking characters, selecting **Take all my names off**, turning off **List me** in Wuber inside the game, or using **Take me off** on the website.
 
 ## What's new in this version
-- The Helper now tells you if someone asks the website to take one of your characters off the list, with **Keep it listed** and **Remove it** buttons right in the window.
-- Its logs and error files now hide your Windows user name and game account folder.
-- It checks the server's replies more strictly.
+- RP-PvP characters can now join the list, in the EU and the US. Pick **EU-RPPvP** or **US-RPPvP** as the realm type.
+- If you picked another realm type because RP-PvP was missing, change it in the character's **Realm type** box. The Helper takes the old listing off for you.
 
 ## Links
 - **Privacy policy URL:** https://wuber.io/privacy/helper/

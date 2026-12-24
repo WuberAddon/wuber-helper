@@ -1,9 +1,8 @@
 A small Windows app for the Wuber addon. It keeps the shared driver list fresh, so you see open drivers as soon as you log in. It never touches the running game, and needs no account.
 
 ## What's new
-- The Helper now tells you if someone asks the website to take one of your characters off the list, with **Keep it listed** and **Remove it** buttons right in the window.
-- Its logs and error files now hide your Windows user name and game account folder.
-- It checks the server's replies more strictly.
+- RP-PvP characters can now join the list, in the EU and the US. Pick **EU-RPPvP** or **US-RPPvP** as the realm type.
+- If you picked another realm type because RP-PvP was missing, change it in the character's **Realm type** box. The Helper takes the old listing off for you.
 
 ## Install
 1. Download **WuberHelper-{{VERSION}}.zip** below.
