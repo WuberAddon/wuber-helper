@@ -11,7 +11,12 @@ public static class GameProcess
         "Wow", "Wow-64", "WowB", "WowT", "WowClassic", "WowClassicB", "WowClassicT"
     };
 
-    public static bool IsGameName(string processName) => Names.Contains(processName);
+    // The Mac game names its program after the version: "World of Warcraft", "World of Warcraft Classic".
+    private const string MacName = "World of Warcraft";
+
+    public static bool IsGameName(string processName) =>
+        Names.Contains(processName) || processName == MacName ||
+        (processName.StartsWith(MacName + " ", StringComparison.Ordinal) && processName != MacName + " Launcher");
 
     /// <summary>True when a World of Warcraft process exists. Only process names are looked at.</summary>
     public static bool IsRunning() => RunningProcessNames().Any(IsGameName);
@@ -22,6 +27,7 @@ public static class GameProcess
     /// </summary>
     public static IReadOnlyList<string> RunningProcessNames()
     {
+        if (!OperatingSystem.IsWindows()) return NamesTheSlowWay();
         IntPtr snapshot = CreateToolhelp32Snapshot(SnapProcess, 0);
         if (snapshot == InvalidHandle || snapshot == IntPtr.Zero) return NamesTheSlowWay();
         try
