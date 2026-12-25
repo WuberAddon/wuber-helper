@@ -36,7 +36,7 @@ import { isOlder, latestHelper, parseVersion } from "./version.js";
 
 const enc = new TextEncoder();
 
-async function sha256Hex(salt, value) {
+export async function sha256Hex(salt, value) {
   const digest = await crypto.subtle.digest("SHA-256", enc.encode(`${salt}\0${value}`));
   const bytes = new Uint8Array(digest);
   let out = "";
