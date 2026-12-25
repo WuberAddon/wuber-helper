@@ -1,6 +1,8 @@
+import { createBugHandler, pruneBugs } from "./bugs.js";
 import { createD1ListStore, createListHandler, createListRebuilder, runScheduled } from "./lists.js";
 import { createServersHandler } from "./servers.js";
 import { createHandler } from "./routes.js";
+import { createBugStore } from "./store-bugs.js";
 import { createD1Store } from "./store-d1.js";
 
 const takeoffCounters = new Map();
@@ -9,6 +11,8 @@ const feedbackCounters = new Map();
 const forgetCounters = new Map();
 const strikeCounters = new Map();
 const pendingRebuilds = new Map();
+
+const bugStore = (env) => (env.BUGS ? createBugStore(env.BUGS) : null);
 
 export default {
   async fetch(request, env, ctx) {
@@ -19,6 +23,9 @@ export default {
     }
     if (request.method.toUpperCase() === "GET" && url.pathname === "/v1/servers") {
       return createServersHandler({ listStore: createD1ListStore(env.DB) })(request);
+    }
+    if (url.pathname === "/v1/bug") {
+      return createBugHandler({ store: bugStore(env), env })(request, ctx);
     }
     const store = createD1Store(env.DB);
     const onListsChanged = createListRebuilder({ listStore: createD1ListStore(env.DB), pending: pendingRebuilds });
@@ -35,6 +42,7 @@ export default {
     return handler(request, ctx);
   },
   async scheduled(_controller, env) {
+    await pruneBugs({ store: bugStore(env) });
     await runScheduled({
       store: createD1Store(env.DB),
       listStore: createD1ListStore(env.DB),

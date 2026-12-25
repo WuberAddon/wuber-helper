@@ -38,6 +38,18 @@ npx wrangler secret put FEEDBACK_WEBHOOK
 
 Until it is set the route answers `503` and Helpers keep their messages for the next try.
 
+## Bug report inbox
+
+Once, before the first deploy that has the `BUGS` binding:
+
+1. `npx wrangler d1 create wuber-bugs`, and add the `database_id` it prints to the `BUGS` block in `wrangler.toml` (not a secret).
+2. `npx wrangler d1 execute wuber-bugs --remote --file schema-bugs.sql`
+3. `npx wrangler secret list` shows the names of the secrets. `INSTALL_SALT` and `FEEDBACK_WEBHOOK` must be there; no new one is needed. Without `FEEDBACK_WEBHOOK` reports are stored but nobody is told.
+4. `npx wrangler deploy`, then send a test report from `https://wuber.io/bug/` and read it with `node tools/bugs.mjs`.
+
+- **Switch it off:** in the dashboard, Workers & Pages, `wuber-helper`, Settings, Variables: set `BUG_INBOX` to `off`. It works within seconds. Change `wrangler.toml` too, or the next deploy switches it on again.
+- **Delete one report** (a player asked): `npx wrangler d1 execute wuber-bugs --remote --command "DELETE FROM bug_reports WHERE id = 'WB-4F7K'"`
+
 ## Updating the live service
 
 For a code-only change (no change to `schema.sql`), from the `service/` folder of an up-to-date `main`:

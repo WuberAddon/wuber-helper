@@ -33,9 +33,26 @@ The D1 database has seven tables:
 
 A message a player sends from inside the game is forwarded to a private Discord channel through the webhook in the `FEEDBACK_WEBHOOK` Worker secret. Only the words and the Wuber version are forwarded, with mentions and embeds switched off. The service does not store or log it. Line breaks and tabs become spaces, other control and format characters are removed, and the text is cut to 500 characters. Limit: 5 an hour per address.
 
+## Bug reports
+
+`https://wuber.io/bug/` sends a report a player pasted to `POST /v1/bug` as `{ "v": 1, "report": "...", "note": "..." }`. The answer is `{ "ok": true, "id": "WB-4F7K" }`. The Worker has no route that gives a report back: only the owner of the Cloudflare account can read them.
+
+- **Stored** in a database of its own (`wuber-bugs`, binding `BUGS`, `schema-bugs.sql`): number, time, Wuber version, up to three first lines, the player's words and the report (gzipped). The scheduled job deletes it after **60 days**. If more than 400 MB are stored, the oldest days go sooner.
+- **Notice:** the number, the version and those lines go to the private Discord channel of the `FEEDBACK_WEBHOOK` secret, in a text box, with mentions, links and embeds made harmless. Without the secret, or when Discord does not answer, the report is stored all the same.
+- **Accepted** only from origin `https://wuber.io`, as plain text without control characters: report up to 150,000 characters, words up to 1,000, body up to 512 KB.
+- **Limits:** 5 a minute and 20 a day per address, 1,000 a day and 40 MB a day in all. The address is counted as a salted hash that is different every day, is never stored with a report and is deleted after the day ends.
+- **Switch:** the `BUG_INBOX` var. Anything but `on` answers `503`, and the page points to Discord.
+
+Read them on a PC signed in with `npx wrangler login` (nothing else is needed, and the script only reads):
+
+```sh
+node tools/bugs.mjs            # the newest 30
+node tools/bugs.mjs WB-4F7K    # one in full; add --out <folder> to save it as a file
+```
+
 ## What is never stored
 
-- Account folder names, file paths, gold, rides, notes, blocks, favourites, chat text, or data from any other addon.
+- Account folder names, file paths, gold, rides, notes, blocks, favourites, chat text, or data from any other addon (a bug report holds what its player pasted).
 - Raw install IDs (stored only as `SHA-256(INSTALL_SALT + install)`).
 - Raw IP or network addresses (never stored or logged; daily per-address rate limits store only a salted SHA-256 hash of the address or IPv6 `/56` prefix in `installs` for the current UTC day, deleted after the day ends).
 
@@ -83,6 +100,7 @@ A removal and its record are written in one database transaction, and an upload 
 - `POST /v1/send` — submits ticked characters, unticked (`off`) characters, and `seen` driver sightings.
 - `POST /v1/forget` — removes all names added by an install.
 - `POST /v1/feedback` — forwards one feedback message (`503` until `FEEDBACK_WEBHOOK` is set, `502` when Discord does not take it).
+- `POST /v1/bug` — stores one bug report from the website (`503` when switched off or not set up).
 - `POST /v1/takeoff` — website removal for both factions of a realm type.
 - `POST /v1/strike` — administrator strike or undo.
 
