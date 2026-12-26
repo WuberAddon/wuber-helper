@@ -5,7 +5,7 @@ namespace WuberHelper;
 /// <summary>One character row as a window shows it.</summary>
 internal sealed record ShownCharacter(string Name, string RealmText, string SideText, string RoleText, bool CanTick, bool Ticked, string Status);
 
-public sealed class FirstRunWindow : ThemedForm
+public sealed partial class FirstRunWindow : ThemedForm
 {
     internal const string RealmNotListedYet = "Not listed yet on this realm type";
 
@@ -252,15 +252,6 @@ public sealed class FirstRunWindow : ThemedForm
             clickerNoteLabel.MaximumSize = new Size(Math.Max(320, w), 0);
             pickNoteLabel.MaximumSize = new Size(Math.Max(320, w), 0);
         }
-    }
-
-    internal static string GameFoundText(GameInstallInfo g, int filesRead)
-    {
-        string text = $"Game folder found. Wuber {g.WuberVersion ?? ""} found.".Replace("  ", " ");
-        int found = g.SavedFiles.Count;
-        if (found > 1) text += $" Characters from {filesRead} of {found} account folders.";
-        else if (found == 1 && filesRead == 0) text += " Your saved file could not be read.";
-        return text;
     }
 
     private static string? PickedRealm(CharRow r) =>
