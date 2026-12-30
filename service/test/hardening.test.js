@@ -44,7 +44,7 @@ test("item 4: checkSeenEntry caps place, future skew, and 30-day age window", ()
 
 test("item 5: normalizeAddressKey groups IPv6 /56, handles IPv4-mapped, and enforces per-address hourly send limit", async () => {
   assert.equal(MAX_SENDS_PER_ADDR_HOUR, 60);
-  assert.equal(MAX_DAILY_WRITES + DAILY_REFRESH_RESERVE, 30000);
+  assert.equal(MAX_DAILY_WRITES + DAILY_REFRESH_RESERVE, 46000);
 
   assert.equal(normalizeAddressKey(" 203.0.113.42 "), "203.0.113.42");
   assert.equal(normalizeAddressKey("2001:db8:abcd:12::1"), "2001:0db8:abcd:0000::/56");
