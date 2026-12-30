@@ -12,4 +12,4 @@ A small Windows app for the Wuber addon. It keeps the shared driver list fresh, 
 ## Your privacy
 It only shares the characters you tick, the drivers your Wuber heard, which Wuber chat channels worked, which realm type each game server is, and any feedback you choose to send from the game. Never your gold, chat, rides or anything else. Take your names off any time: untick them, or use **Take me off** at [wuber.io/privacy/helper](https://wuber.io/privacy/helper/).
 
-More: [wuber.io/helper](https://wuber.io/helper/) · Questions: [Discord](https://discord.gg/FH6d3977nS)
+More: [wuber.io/helper](https://wuber.io/helper/) · Problems: [wuber.io/bug](https://wuber.io/bug)
