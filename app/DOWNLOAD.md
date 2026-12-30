@@ -44,7 +44,7 @@ It never sends your account folder name, file paths, gold, rides, notes, blocks,
 2. Turn off **List me** in Wuber inside the game.
 3. Use **Take me off** at [wuber.io/privacy/helper/](https://wuber.io/privacy/helper/).
 4. Uninstall the Helper or stop using it (names not confirmed for 30 days are removed automatically).
-5. Ask on [Discord](https://discord.gg/FH6d3977nS).
+5. Tell us at [wuber.io/bug](https://wuber.io/bug).
 
 ## Windows will warn: the file is not signed yet. Check it first:
 
