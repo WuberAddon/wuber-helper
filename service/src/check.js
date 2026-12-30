@@ -18,8 +18,8 @@ export const MAX_BODY_BYTES = 16384;
 export const MAX_CHARS_PER_INSTALL = 50;
 export const MAX_SENDS_PER_DAY = 60;
 export const MAX_SENDS_PER_ADDR_HOUR = 60;
-/** Rows a day for everything; after that only names already listed are refreshed, from the reserve. 30,000 in all. */
-export const MAX_DAILY_WRITES = 24000;
+/** Rows a day for everything; after that only names already listed are refreshed, from the reserve. 46,000 in all; D1 counts about half as many again and stops at 100,000. */
+export const MAX_DAILY_WRITES = 40000;
 export const DAILY_REFRESH_RESERVE = 6000;
 /** The same two parts for one address. */
 export const MAX_WRITES_PER_ADDR_DAY = 2000;

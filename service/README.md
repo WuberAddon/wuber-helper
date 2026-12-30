@@ -69,8 +69,8 @@ node tools/bugs.mjs WB-4F7K    # one in full; add --out <folder> to save it as a
 - At most 60 sends and 1,000 sightings per install per UTC day.
 - At most 200 sightings per send request.
 - At most 100 new names per address and 5,000 in all per UTC day.
-- Database rows written per UTC day: **2,000 per address** and **24,000 in all** for everything. Uploads from one address are counted one by one, also when they arrive together. After that only names the install already lists are refreshed, once a day each, up to 1,000 rows more per address and **6,000 in all**. Removals always work. The numbers are in `src/check.js`.
-- Once half of the 24,000 is used, a driver's "last heard" time moves in steps of 10 minutes.
+- Database rows written per UTC day: **2,000 per address** and **40,000 in all** for everything. Uploads from one address are counted one by one, also when they arrive together. After that only names the install already lists are refreshed, once a day each, up to 1,000 rows more per address and **6,000 in all**. Removals always work. The numbers are in `src/check.js`.
+- Once half of the 40,000 is used, a driver's "last heard" time moves in steps of 10 minutes.
 - Maximum request body size of 16 KB.
 - Website takeoff limit: **5 an hour and 10 a day per address**, with a 24-hour cooldown on legacy relisted entries.
 - At most 2,000 entries per list file (ordered: drivers newest `last_open` first, then clickers, then riders).
