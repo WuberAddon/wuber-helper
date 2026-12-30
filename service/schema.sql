@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS names (
 
 CREATE INDEX IF NOT EXISTS idx_names_added_by ON names(added_by);
 CREATE INDEX IF NOT EXISTS idx_names_confirmed_day ON names(confirmed_day);
+CREATE INDEX IF NOT EXISTS idx_names_added_world ON names(added_by, realm, faction);
 
 CREATE TABLE IF NOT EXISTS removed (
   realm TEXT NOT NULL,
@@ -43,6 +44,8 @@ CREATE TABLE IF NOT EXISTS lists (
   PRIMARY KEY (realm, faction)
 );
 
+CREATE INDEX IF NOT EXISTS idx_lists_dirty ON lists(realm, faction) WHERE dirty = 1;
+
 -- Uploads per day and Helper version. No install numbers, addresses or names.
 CREATE TABLE IF NOT EXISTS helper_versions (
   day INTEGER NOT NULL,
@@ -65,6 +68,7 @@ CREATE TABLE IF NOT EXISTS channel_reports (
 
 CREATE INDEX IF NOT EXISTS idx_channel_reports_hash ON channel_reports(hash);
 CREATE INDEX IF NOT EXISTS idx_channel_reports_at ON channel_reports(at);
+CREATE INDEX IF NOT EXISTS idx_channel_reports_world_at ON channel_reports(realm, faction, at);
 
 -- Which realm type an install says a numeric server id is, one row per server id and install. Deleted after 60 days.
 CREATE TABLE IF NOT EXISTS server_claims (

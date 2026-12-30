@@ -651,7 +651,8 @@ export function createD1Store(db) {
       ).run();
     },
     async dropOlderThan(cutoffDay, today) {
-      const pairs = await q("SELECT DISTINCT realm, faction FROM names WHERE confirmed_day < ?", cutoffDay).all();
+      // The + keeps SQLite off the primary key, where DISTINCT would read every name: the day's index reads only the old ones.
+      const pairs = await q("SELECT DISTINCT +realm AS realm, +faction AS faction FROM names WHERE confirmed_day < ?", cutoffDay).all();
       await q("DELETE FROM names WHERE confirmed_day < ?", cutoffDay).run();
       for (const r of pairs?.results || []) await markDirty(r.realm, r.faction);
       await q("DELETE FROM installs WHERE day < ?", today).run();

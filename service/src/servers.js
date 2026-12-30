@@ -7,6 +7,9 @@ export const SERVER_KEEP_SEC = 60 * 86400;
 /** A server is published when at least this many installs claim the same realm type for it. */
 export const MIN_SERVER_INSTALLS = 3;
 export const SERVERS_CACHE_CONTROL = "public, max-age=3600";
+/** Counting reads every claim, so the finished table is kept this long in one row of `lists` (no realm has this name). */
+export const SERVERS_SAVE_SEC = 3600;
+const SAVED = ["__servers__", "-"];
 
 /** Validate one { id, realm } of a send; null when it says nothing usable. */
 export function checkServerEntry(entry) {
@@ -56,13 +59,30 @@ export function buildServersPayload(rows, made) {
   return JSON.stringify({ v: 1, made, servers: aggregateServers(rows) });
 }
 
-/** The Worker GET handler for /v1/servers. */
-export function createServersHandler({ listStore, now = () => Math.floor(Date.now() / 1000) }) {
+/** The Worker GET handler for /v1/servers. saveSec: how long a counted table is answered again; 0 counts every time. */
+export function createServersHandler({ listStore, now = () => Math.floor(Date.now() / 1000), saveSec = 0 }) {
+  async function saved(nowSec) {
+    if (!saveSec) return null;
+    try {
+      const row = await listStore.getList(...SAVED);
+      return row?.body && row.made <= nowSec && nowSec - row.made < saveSec ? row.body : null;
+    } catch {
+      return null;
+    }
+  }
+  const answer = (body) =>
+    new Response(body, {
+      status: 200,
+      headers: { "content-type": "application/json", "cache-control": SERVERS_CACHE_CONTROL },
+    });
   return async function handleServers(request) {
     const url = new URL(request.url);
     if (request.method.toUpperCase() !== "GET" || url.search !== "") {
       return new Response(JSON.stringify({ ok: false, why: "not_found" }), { status: 404, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
+    const nowSec = now();
+    const kept = await saved(nowSec);
+    if (kept) return answer(kept);
     let rows;
     try {
       rows = await listStore.getServerTally();
@@ -70,9 +90,14 @@ export function createServersHandler({ listStore, now = () => Math.floor(Date.no
       console.error("server claims not read");
       return new Response(JSON.stringify({ ok: false, why: "unavailable" }), { status: 503, headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
-    return new Response(buildServersPayload(rows, now()), {
-      status: 200,
-      headers: { "content-type": "application/json", "cache-control": SERVERS_CACHE_CONTROL },
-    });
+    const body = buildServersPayload(rows, nowSec);
+    if (saveSec) {
+      try {
+        await listStore.saveList(...SAVED, body, nowSec, 0);
+      } catch {
+        console.error("server table not saved");
+      }
+    }
+    return answer(body);
   };
 }
