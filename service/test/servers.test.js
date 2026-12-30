@@ -6,7 +6,7 @@ import { createHandler } from "../src/routes.js";
 import { createFakeStore } from "../src/store-fake.js";
 import { createD1Store } from "../src/store-d1.js";
 import { createD1ListStore, createListRebuilder, runScheduled } from "../src/lists.js";
-import { createServersHandler, aggregateServers, checkServerEntries, SERVER_KEEP_SEC } from "../src/servers.js";
+import { createServersHandler, aggregateServers, checkServerEntries, SERVER_KEEP_SEC, SERVERS_SAVE_SEC } from "../src/servers.js";
 
 const ENV = { ADMIN_TOKEN: "test-admin-token-24-chars-ok", INSTALL_SALT: "test-salt-16-chars-ok" };
 const BASE = "https://helper.wuber.io";
@@ -188,4 +188,40 @@ test("the fake store takes and forgets claims too", async () => {
   assert.deepEqual(store.getServerTally(), [{ server_id: 1, realm: "EU-PvE", n: 1 }]);
   await store.forgetInstall("a");
   assert.deepEqual(store.getServerTally(), []);
+});
+
+test("a counted table is answered again for an hour, then counted anew", async () => {
+  const t = setup();
+  let counts = 0;
+  const listStore = { ...t.listStore, getServerTally: () => (counts++, t.listStore.getServerTally()) };
+  const handler = createServersHandler({ listStore, now: () => t.clock.sec, saveSec: SERVERS_SAVE_SEC });
+  const get = async () => (await handler(new Request(`${BASE}/v1/servers`))).json();
+  for (const n of [1, 2, 3]) await t.send(n, claim(6939, "EU-PvE"));
+  const first = await get();
+  assert.deepEqual(first.servers, { 6939: "EU-PvE" });
+  for (const n of [1, 2, 3]) await t.send(n, claim(6940, "EU-PvP"));
+  t.clock.sec += SERVERS_SAVE_SEC - 1;
+  assert.deepEqual(await get(), first);
+  assert.equal(counts, 1);
+  t.clock.sec += 1;
+  assert.deepEqual((await get()).servers, { 6939: "EU-PvE", 6940: "EU-PvP" });
+  assert.equal(counts, 2);
+  assert.ok((await t.listStore.getDirtyLists()).every((d) => d.realm !== "__servers__"));
+});
+
+test("a table that cannot be saved or read back is still answered", async () => {
+  const broken = async () => { throw new Error("no table"); };
+  const listStore = { getList: broken, saveList: broken, getServerTally: async () => [{ server_id: 5, realm: "EU-PvE", n: 3 }] };
+  const res = await createServersHandler({ listStore, now: () => 1765600000, saveSec: SERVERS_SAVE_SEC })(new Request(`${BASE}/v1/servers`));
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).servers, { 5: "EU-PvE" });
+});
+
+test("the frequent questions use their indexes", () => {
+  const db = sqliteD1().raw;
+  const plan = (sql) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((r) => r.detail).join("; ");
+  assert.match(plan("SELECT realm, faction, ver, made FROM lists WHERE realm IN ('a', 'b') AND dirty = 1"), /idx_lists_dirty/);
+  assert.match(plan("SELECT live, dead, at FROM channel_reports WHERE realm = 'a' AND faction = 'H' AND at >= 1 ORDER BY at DESC LIMIT 5"), /idx_channel_reports_world_at/);
+  assert.match(plan("SELECT 1 AS ok FROM names WHERE added_by = 'a' AND realm = 'a' AND faction = 'H' LIMIT 1"), /idx_names_added_world/);
+  assert.match(plan("SELECT DISTINCT +realm AS realm, +faction AS faction FROM names WHERE confirmed_day < 5"), /idx_names_confirmed_day/);
 });

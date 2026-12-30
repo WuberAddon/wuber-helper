@@ -1,6 +1,6 @@
 import { createBugHandler, pruneBugs } from "./bugs.js";
 import { createD1ListStore, createListHandler, createListRebuilder, runScheduled } from "./lists.js";
-import { createServersHandler } from "./servers.js";
+import { createServersHandler, SERVERS_SAVE_SEC } from "./servers.js";
 import { createHandler } from "./routes.js";
 import { createBugStore } from "./store-bugs.js";
 import { createD1Store } from "./store-d1.js";
@@ -22,7 +22,7 @@ export default {
       return listHandler(request);
     }
     if (request.method.toUpperCase() === "GET" && url.pathname === "/v1/servers") {
-      return createServersHandler({ listStore: createD1ListStore(env.DB) })(request);
+      return createServersHandler({ listStore: createD1ListStore(env.DB), saveSec: SERVERS_SAVE_SEC })(request);
     }
     if (url.pathname === "/v1/bug") {
       return createBugHandler({ store: bugStore(env), env })(request, ctx);
