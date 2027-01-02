@@ -77,4 +77,13 @@ For the server table (`GET /v1/servers`, filled from the `servers` field of Help
 - After deploying: `curl -si https://helper.wuber.io/v1/servers` answers `{"v":1,"made":...,"servers":{}}` with `cache-control: public, max-age=3600`. A server shows up once three installs name the same realm type for it and that realm has more than half of that server's claims.
 - Claims older than 60 days are deleted by the daily cron; `/v1/forget` deletes the install's claims.
 
+For the download count (`GET /v1/downloads`):
+
+- Nothing to set up: no secret, no table, no `schema.sql` run. It uses one row of `lists`, made by the scheduled job.
+- After deploying, `curl -si https://helper.wuber.io/v1/downloads` answers at once with the counts from the code. Each source is asked once within about an hour: `at` must be newer then. `npx wrangler tail` shows a source that does not answer.
+- Should a wrong count ever get in, this puts every source back to the counts in the code, and the next runs count up again. Raise the `floor` numbers and `FLOOR_AT` in `src/downloads.js` and deploy first if they are old:
+  ```sh
+  npx wrangler d1 execute wuber-helper --remote --command "DELETE FROM lists WHERE realm = '__downloads__'"
+  ```
+
 To go back to the previous version: `npx wrangler rollback`.

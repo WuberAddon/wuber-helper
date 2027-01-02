@@ -384,7 +384,9 @@ test("D1 list store queries every table by primary key or index", async () => {
   }
 });
 
-test("worker fetch and scheduled wire GET /v1/list, POST writes, and cron drop+rebuild", async () => {
+test("worker fetch and scheduled wire GET /v1/list, POST writes, and cron drop+rebuild", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.method(globalThis, "fetch", async () => new Response("", { status: 500 })); // the download count
   const queries = [];
   const db = {
     prepare(sql) {
