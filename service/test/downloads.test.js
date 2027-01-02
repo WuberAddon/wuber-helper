@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker from "../src/index.js";
-import { createD1ListStore } from "../src/lists.js";
+import { createCountStore } from "../src/store-count.js";
 import {
   DOUBLE_RUNS, FLOOR_AT, JUMP_RUNS, SOURCES,
   createDownloadsHandler, fetchCount, nextCount, readCounts, sourceFor, updateDownloads,
@@ -41,7 +41,7 @@ function setup(t) {
   const logs = [];
   t.mock.method(console, "error", (...a) => logs.push(a.join(" ")));
   const db = sqliteD1();
-  const listStore = createD1ListStore(db);
+  const listStore = createCountStore(db);
   const handler = createDownloadsHandler({ listStore });
   const asked = [];
   /** One cron run whose source answers with body (a Response, a string, or an Error). */
@@ -228,22 +228,24 @@ test("a database that fails to read or write ends the run quietly and saves no f
   assert.deepEqual(logs, ["download count not saved: curseforge", "download count not saved: curseforge"]);
 });
 
-test("the cron does its own work first and is not stopped by the count", async (t) => {
+test("the cron prunes the bug reports first and is not stopped by the count", async (t) => {
   const { db, get } = setup(t);
-  db.raw.exec("INSERT INTO lists (realm, faction, dirty, ver) VALUES ('EU-PvE', 'H', 1, 1)");
-  const dirty = () => db.raw.prepare("SELECT dirty FROM lists WHERE realm = 'EU-PvE'").get().dirty;
+  const bugs = sqliteD1();
+  bugs.raw.exec(readFileSync(new URL("../schema-bugs.sql", import.meta.url), "utf8"));
+  bugs.raw.exec("INSERT INTO bug_reports (id, at, body) VALUES ('old', 1000, x'00')");
+  const left = () => bugs.raw.prepare("SELECT COUNT(*) AS n FROM bug_reports").get().n;
   let atFetch = null;
   const fetchMock = t.mock.method(globalThis, "fetch", async () => {
-    atFetch = dirty();
+    atFetch = left();
     throw new Error("down");
   });
-  await worker.scheduled({ scheduledTime: T0 }, { DB: db });
+  await worker.scheduled({ scheduledTime: T0 }, { DB: db, BUGS: bugs });
   assert.equal(atFetch, 0);
   assert.equal(fetchMock.mock.callCount(), 1);
 
-  // The other way round: the cron's own failure is still reported, and the count goes on.
+  // The other way round: a failing prune does not stop the count.
   fetchMock.mock.mockImplementation(async () => new Response(cf(1844100)));
-  const broken = { ...db, prepare: (sql) => { if (sql.includes("confirmed_day")) throw new Error("names down"); return db.prepare(sql); } };
-  await assert.rejects(worker.scheduled({ scheduledTime: T0 }, { DB: broken }), /names down/);
+  const broken = { ...bugs, prepare: () => { throw new Error("bugs down"); } };
+  await worker.scheduled({ scheduledTime: T0 }, { DB: db, BUGS: broken }).catch((e) => assert.match(e.message, /bugs down/));
   assert.equal((await get()).at, T0);
 });

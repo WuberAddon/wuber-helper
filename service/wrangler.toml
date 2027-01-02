@@ -5,12 +5,6 @@ workers_dev = false
 routes = [{ pattern = "helper.wuber.io", custom_domain = true }]
 
 [vars]
-# The newest released Helper. A release only changes this line.
-HELPER_LATEST = "1.1.7"
-HELPER_URL = "https://wuber.io/helper/"
-# Uploads from a Helper older than this (or sending no version) are not stored. Empty = store all.
-# Helper 1.0.6 and older send no version, so any value here stops storing their uploads too.
-HELPER_MIN_VERSION = ""
 # Bug reports from https://wuber.io/bug/: "on" takes them. Anything else: the page says it can't take them now.
 BUG_INBOX = "on"
 
@@ -32,26 +26,6 @@ database_id = "e567e632-0bd9-44bb-8c0f-9ebcc4d1a2a8"
 binding = "BUGS"
 database_name = "wuber-bugs"
 database_id = "2c202ea0-c957-46e9-b724-8121fc0c8873"
-
-[[ratelimits]]
-name = "SEND_LIMITER"
-namespace_id = "1001"
-simple = { limit = 20, period = 60 }
-
-[[ratelimits]]
-name = "TAKEOFF_LIMITER"
-namespace_id = "1002"
-simple = { limit = 5, period = 60 }
-
-[[ratelimits]]
-name = "FORGET_LIMITER"
-namespace_id = "1003"
-simple = { limit = 10, period = 60 }
-
-[[ratelimits]]
-name = "FEEDBACK_LIMITER"
-namespace_id = "1004"
-simple = { limit = 5, period = 60 }
 
 [[ratelimits]]
 name = "BUG_LIMITER"

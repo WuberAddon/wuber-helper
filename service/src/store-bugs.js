@@ -1,4 +1,4 @@
-import { utcDay } from "./check.js";
+import { utcDay } from "./site.js";
 
 const DAY_SEC = 86400;
 /** Two characters are never mixed up when read aloud, and no vowels, so no words. */

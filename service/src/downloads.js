@@ -1,8 +1,8 @@
-import { ALLOWED_TAKEOFF_ORIGIN } from "./check.js";
+import { ALLOWED_ORIGIN } from "./site.js";
 
 /** Cloudflare's cache and the browser may answer again for this long. */
 export const DOWNLOADS_CACHE_CONTROL = "public, max-age=300";
-/** The counts live in one row of `lists` (no realm has this name), like the server table. */
+/** The counts live in one row of `lists`. */
 const SAVED = ["__downloads__", "-"];
 
 export const FETCH_TIMEOUT_MS = 8000;
@@ -165,7 +165,7 @@ export function createDownloadsHandler({ listStore, sources = SOURCES }) {
   const answer = (status, body, cache = "no-store") =>
     new Response(JSON.stringify(body), {
       status,
-      headers: { "content-type": "application/json", "cache-control": cache, "access-control-allow-origin": ALLOWED_TAKEOFF_ORIGIN },
+      headers: { "content-type": "application/json", "cache-control": cache, "access-control-allow-origin": ALLOWED_ORIGIN },
     });
   return async function handleDownloads(request) {
     if (request.method.toUpperCase() !== "GET" || new URL(request.url).search !== "") {
