@@ -48,3 +48,17 @@ jobs:
           $pub = Join-Path $env:RUNNER_TEMP "wh-pub-test"
           $msixOut = Join-Path $env:RUNNER_TEMP "wh-msix-test"
           & app/msix/build-msix.ps1 -PublishDir $pub -OutDir $msixOut -MakeUpload
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run the core tests on macOS
+        run: dotnet test app/WuberHelper.Core.Tests
+      - name: Run the Mac app tests
+        run: dotnet test app/WuberHelper.Mac.Tests
+      - name: Build the app and check its signature
+        run: app/WuberHelper.Mac/build.sh

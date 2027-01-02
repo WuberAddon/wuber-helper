@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -18,7 +19,7 @@ public sealed record GameInstallInfo(
 
 public static class GameFolders
 {
-    public const string DefaultRoot = @"C:\Program Files (x86)\World of Warcraft";
+    public static readonly string DefaultRoot = OperatingSystem.IsMacOS() ? "/Applications/World of Warcraft" : @"C:\Program Files (x86)\World of Warcraft";
     private const string RegistrySubKey = @"SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft";
 
     public static GameInstallInfo Find(
@@ -54,6 +55,11 @@ public static class GameFolders
 
         string? regPath = (readRegistryInstallPath ?? ReadRegistryInstallPath)();
         foreach (string folder in WithParents(regPath)) yield return folder;
+
+        // Only when the caller names no install path of its own: tests must not find the game on the Mac they run on.
+        if (readRegistryInstallPath is null && OperatingSystem.IsMacOS())
+            foreach (string app in GamesSpotlightKnows())
+                foreach (string folder in WithParents(app)) yield return folder;
 
         string fallback = string.IsNullOrWhiteSpace(defaultRoot) ? DefaultRoot : defaultRoot;
         yield return fallback;
@@ -216,6 +222,7 @@ public static class GameFolders
     /// </summary>
     public static string? ReadFileIdentity(string path)
     {
+        if (OperatingSystem.IsMacOS()) return ReadRealPath(path);
         if (!OperatingSystem.IsWindows()) return null;
         try
         {
@@ -230,6 +237,21 @@ public static class GameFolders
             return null;
         }
     }
+
+    // shortcut: follows symbolic links only, so two hard links to one file count as two; needs stat() if players do that.
+    private static string? ReadRealPath(string path)
+    {
+        IntPtr real = RealPath(path, IntPtr.Zero);
+        if (real == IntPtr.Zero) return null;
+        try { return Marshal.PtrToStringUTF8(real); }
+        finally { Free(real); }
+    }
+
+    [DllImport("libc", EntryPoint = "realpath")]
+    private static extern IntPtr RealPath([MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr buffer);
+
+    [DllImport("libc", EntryPoint = "free")]
+    private static extern void Free(IntPtr pointer);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ByHandleFileInformation
@@ -250,8 +272,26 @@ public static class GameFolders
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out ByHandleFileInformation info);
 
+    // The Mac has no install path to read, and the game is often on another disk: Spotlight knows where its app is.
+    private static IReadOnlyList<string> GamesSpotlightKnows()
+    {
+        try
+        {
+            using Process? p = Process.Start(new ProcessStartInfo("/usr/bin/mdfind", ["kMDItemCFBundleIdentifier == 'com.blizzard.worldofwarcraft*'"]) { RedirectStandardOutput = true });
+            if (p is null) return [];
+            Task<string> found = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(3000)) { p.Kill(); return []; }
+            return found.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).ToList();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return [];
+        }
+    }
+
     private static string? ReadRegistryInstallPath()
     {
+        if (!OperatingSystem.IsWindows()) return null;
         try
         {
             using RegistryKey? key = Registry.LocalMachine.OpenSubKey(RegistrySubKey, writable: false);
