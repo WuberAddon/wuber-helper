@@ -1,7 +1,7 @@
 // POST /v1/bug: a player sends a bug report from https://wuber.io/bug/. It is stored for the maintainer only and is
 // never served again by this Worker. Everything in it is untrusted text.
-import { ALLOWED_TAKEOFF_ORIGIN as ALLOWED_ORIGIN, utcDay } from "./check.js";
-import { normalizeAddressKey, sha256Hex } from "./routes.js";
+import { normalizeAddressKey, sha256Hex } from "./address.js";
+import { ALLOWED_ORIGIN, utcDay } from "./site.js";
 
 export const MAX_BUG_BODY_BYTES = 512 * 1024;
 export const MAX_REPORT_CHARS = 150000;

@@ -1,42 +1,4 @@
-# Deploying the Wuber Helper list service
-
-Run these commands from the `service/` folder. Secrets belong only in Worker secrets — never put them in a file, a commit, a chat line, or a log.
-
-1. Sign in to Cloudflare:
-   ```sh
-   npx wrangler login
-   ```
-2. Create the D1 database:
-   ```sh
-   npx wrangler d1 create wuber-helper
-   ```
-   Copy the `database_id` it prints and paste it into `wrangler.toml` (the database ID is not a secret).
-3. Apply the schema to the remote database:
-   ```sh
-   npx wrangler d1 execute wuber-helper --remote --file schema.sql
-   ```
-4. Set the two Worker secrets:
-   ```sh
-   npx wrangler secret put ADMIN_TOKEN
-   npx wrangler secret put INSTALL_SALT
-   ```
-   Use a random string of at least 16 characters for `INSTALL_SALT`.
-5. Deploy the Worker (this also attaches the custom domain `helper.wuber.io`):
-   ```sh
-   npx wrangler deploy
-   ```
-6. In the Cloudflare dashboard, open **Workers & Pages**, select `wuber-helper`, open **Settings** -> **Domains**, and check that `helper.wuber.io` is listed (add it there if it is not).
-7. Open `https://helper.wuber.io/v1/list/EU-PvE/H.json`: it must show `{"v":1,...,"names":[]}`. Then report `live`.
-
-## Feedback channel
-
-The feedback route needs one more Worker secret, the webhook address of the private Discord channel. Paste it only at the prompt:
-
-```sh
-npx wrangler secret put FEEDBACK_WEBHOOK
-```
-
-Until it is set the route answers `503` and Helpers keep their messages for the next try.
+# Deploying the service
 
 ## Bug report inbox
 
@@ -52,30 +14,7 @@ Once, before the first deploy that has the `BUGS` binding:
 
 ## Updating the live service
 
-For a code-only change (no change to `schema.sql`), from the `service/` folder of an up-to-date `main`:
-
-1. `npm test`
-2. `npx wrangler deploy`
-3. Check that the list answers with the new headers:
-   ```sh
-   curl -si https://helper.wuber.io/v1/list/EU-PvE/H.json
-   ```
-   Send the `etag` it shows back in an `If-None-Match` header: the answer must be `304`.
-
-When `schema.sql` gained a table, run `npx wrangler d1 execute wuber-helper --remote --file schema.sql` before deploying (it only creates what is missing).
-
-For the channel news and the cache in front of the Worker:
-
-- Run the `schema.sql` command above first: it adds the `channel_reports` table. Without it the Worker still works, only without channel news.
-- `wrangler.toml` has `[cache] enabled = true`, which needs wrangler 4.69.0 or newer (`npx wrangler@latest deploy`).
-- After deploying, ask for a list twice: `curl -si https://helper.wuber.io/v1/list/EU-PvE/H.json`. The second answer should show `cf-cache-status: HIT`. Then send its `etag` in `If-None-Match`: the answer should be `304`.
-- A cached answer runs no Worker code and reads nothing from D1, but it may still count towards the free plan's daily requests. Watch the request count in the dashboard.
-
-For the server table (`GET /v1/servers`, filled from the `servers` field of Helper sends):
-
-- Run `npx wrangler d1 execute wuber-helper --remote --file schema.sql` before deploying: it adds the `server_claims` table. Without it the Worker still takes sends, only the claims are not stored and the table stays empty.
-- After deploying: `curl -si https://helper.wuber.io/v1/servers` answers `{"v":1,"made":...,"servers":{}}` with `cache-control: public, max-age=3600`. A server shows up once three installs name the same realm type for it and that realm has more than half of that server's claims.
-- Claims older than 60 days are deleted by the daily cron; `/v1/forget` deletes the install's claims.
+From the `service/` folder of an up-to-date `main`: `npm test`, then `npx wrangler deploy` (4.69.0 or newer, for `[cache]`).
 
 For the download count (`GET /v1/downloads`):
 
