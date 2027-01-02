@@ -14,7 +14,7 @@ The D1 database has seven tables:
 - **`names`**: character name, realm type, faction, role (`d` driver, `c` clicker, `r` rider), last heard open timestamp, place number, last confirmed UTC day, and a salted SHA-256 hash of the install ID that added it.
 - **`removed`**: characters taken off via the website (`why = site_ask` for active owners, `why = site_unowned` for stale entries and names on no list), by the owner (`why = owner_off`), or struck by an administrator (`why = strike`), per realm type.
 - **`installs`**: daily send, sighting, new-name, written-row and takeoff counts per salted install hash or salted address hash (IPv6 by its `/56`), used only for daily rate limits and cleared after the UTC day ends.
-- **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 20 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`.
+- **`lists`**: the prebuilt JSON list body, build timestamp, dirty flag, and version counter for each of the 20 `(realm, faction)` pairs, rebuilt straight after a write marks it dirty and served with `Cache-Control: public, max-age=5` and an `ETag`. Two more rows keep the finished server table (`__servers__`) and the download counts (`__downloads__`).
 - **`helper_versions`**: how many uploads arrived each day from each Helper version (`none` when it sent no version), and how many of those were not stored. No install numbers, addresses or names. Pruned after 365 days.
 - **`channel_reports`**: per-world Wuber channel status reports per salted install hash, deleted after 7 days or by `/v1/forget`.
 - **`server_claims`**: numeric server ID to realm type mappings per salted install hash, deleted after 60 days or by `/v1/forget`.
@@ -97,6 +97,7 @@ A removal and its record are written in one database transaction, and an upload 
 ## Endpoints
 
 - `GET /v1/list/<realm>/<faction>.json` — returns the JSON list for one of the 20 `(realm, faction)` pairs (`304` with no body when `If-None-Match` matches its `ETag`), or `404` for an unknown realm type or faction.
+- `GET /v1/downloads` — the addon's total downloads (see "Download count").
 - `POST /v1/send` — submits ticked characters, unticked (`off`) characters, and `seen` driver sightings.
 - `POST /v1/forget` — removes all names added by an install.
 - `POST /v1/feedback` — forwards one feedback message (`503` until `FEEDBACK_WEBHOOK` is set, `502` when Discord does not take it).
@@ -109,3 +110,12 @@ A removal and its record are written in one database transaction, and an upload 
 A send may carry `channels`: per realm type and faction, the Wuber chat channel that works (`live`) and those that do not (`dead`). Only names that start with `Wuber` are taken, so never a character name. A report counts only from an install with a name on that list; one is kept per install and list.
 
 A list then has an extra key, `"channels": { "live": "...", "dead": [...], "made": time }`, built from the reports of the last 6 hours: `live` needs more than half of those who name one, a dead name needs two installs, at most 12 dead names. Reports are deleted after 7 days, and at once by `/v1/forget`.
+
+## Download count
+
+`GET /v1/downloads` answers `{"total": 1849303, "at": 1798896600000}`: the addon's downloads on CurseForge, Wago and GitHub together, and when one of them last gave a good count (milliseconds). The answer is cached for 5 minutes and may be read by `https://wuber.io`. While the database cannot be read it is `503 {"error":"no count yet"}`. Nothing about the visitor is read, logged or stored.
+
+- **Asked by the scheduled job**, after its other work, one source per run: CurseForge (through cfwidget) every 30 minutes, Wago and GitHub once an hour. No key is needed. At most 96 rows a day are written; they are not part of the 40,000.
+- **Each source keeps its own last good count.** No answer in 8 seconds, an answer that is too long, no whole number or a lower number changes nothing, so the total never goes down. Before the first good answer the counts in `src/downloads.js` (`floor`) are used.
+- **Jumps:** growth of up to 2% (at least 500) is taken at once, plus 5% for each day since the last good count, 50% at most. A bigger jump counts after 6 good readings in a row that agree (within that 2%), or 48 when it at least doubles the count. A normal or lower reading in between starts it again.
+- **Logs:** one short line (`download count not read`, `held` or `not saved`) with the source's name.

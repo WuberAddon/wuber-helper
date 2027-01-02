@@ -1,4 +1,5 @@
 import { createBugHandler, pruneBugs } from "./bugs.js";
+import { createDownloadsHandler, updateDownloads } from "./downloads.js";
 import { createD1ListStore, createListHandler, createListRebuilder, runScheduled } from "./lists.js";
 import { createServersHandler, SERVERS_SAVE_SEC } from "./servers.js";
 import { createHandler } from "./routes.js";
@@ -24,6 +25,9 @@ export default {
     if (request.method.toUpperCase() === "GET" && url.pathname === "/v1/servers") {
       return createServersHandler({ listStore: createD1ListStore(env.DB), saveSec: SERVERS_SAVE_SEC })(request);
     }
+    if (request.method.toUpperCase() === "GET" && url.pathname === "/v1/downloads") {
+      return createDownloadsHandler({ listStore: createD1ListStore(env.DB) })(request);
+    }
     if (url.pathname === "/v1/bug") {
       return createBugHandler({ store: bugStore(env), env })(request, ctx);
     }
@@ -41,11 +45,16 @@ export default {
     });
     return handler(request, ctx);
   },
-  async scheduled(_controller, env) {
-    await pruneBugs({ store: bugStore(env) });
-    await runScheduled({
-      store: createD1Store(env.DB),
-      listStore: createD1ListStore(env.DB),
-    });
+  async scheduled(controller, env) {
+    try {
+      await pruneBugs({ store: bugStore(env) });
+      await runScheduled({
+        store: createD1Store(env.DB),
+        listStore: createD1ListStore(env.DB),
+      });
+    } finally {
+      // Last, and it never throws: the download count must not get in the way of the lists.
+      await updateDownloads({ listStore: createD1ListStore(env.DB), nowMs: controller?.scheduledTime });
+    }
   },
 };
